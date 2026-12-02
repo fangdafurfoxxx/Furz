@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, cloudflare-free-hosting]
+    branches: [main, cloudflare-free-hosting, worker-health-security-tests]
   pull_request:
     branches: [main]
 
@@ -20,3 +20,4 @@ jobs:
       - run: npm install
       - run: npm test
       - run: npm run check:worker
+      - run: node --check public/app.js
