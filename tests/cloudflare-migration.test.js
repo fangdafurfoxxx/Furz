@@ -5,7 +5,40 @@ import { spawnSync } from "node:child_process";
 import Database from "better-sqlite3";
 import worker from "../worker.js";
 
-test("Cloudflare Worker entry point parses as valid JavaScript", () => {
+
+function d1Adapter(sqlite) {
+  return {
+    prepare(sql) {
+      const statement=sqlite.prepare(sql);
+      let values=[];
+      return {
+        bind(...args) { values=args; return this; },
+        first() { return statement.get(...values) ?? null; },
+        all() { return { results: statement.all(...values) }; },
+        run() {
+          const result=statement.run(...values);
+          return { meta: { last_row_id: Number(result.lastInsertRowid || 0), changes: result.changes } };
+        }
+      };
+    }
+  };
+}
+
+async function workerRequest(env, path, {method="GET", body:payload, cookie}={}) {
+  const headers={};
+  if(method!=="GET") {
+    headers.origin="https://fuzzd.example";
+    headers["content-type"]="application/json";
+  }
+  if(cookie) headers.cookie=cookie;
+  if(method!=="GET" && payload!==undefined) headers["cf-connecting-ip"]="203.0.113.10";
+  const request=new Request("https://fuzzd.example"+path,{
+    method,headers,
+    ...(payload===undefined?{}:{body:JSON.stringify(payload)})
+  });
+  return worker.fetch(request,env);
+}
+\ntest("Cloudflare Worker entry point parses as valid JavaScript", () => {
   const result = spawnSync(process.execPath, ["--check", "worker.js"], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr || result.stdout);
 });
@@ -103,4 +136,45 @@ test("Worker applies a shared D1 rate limit to sign-in attempts", async () => {
   for(let i=0;i<8;i++) assert.equal((await worker.fetch(makeRequest(),{DB:db})).status,401);
   const limited=await worker.fetch(makeRequest(),{DB:db});
   assert.equal(limited.status,429);
+});
+
+
+test("D1 integration: registration, reports, and moderator triage work end to end", async () => {
+  const sqlite=new Database(":memory:");
+  sqlite.pragma("foreign_keys = ON");
+  sqlite.exec(readFileSync("migrations/0001_initial.sql","utf8"));
+  sqlite.exec(readFileSync("migrations/0002_rate_limits.sql","utf8"));
+  const env={DB:d1Adapter(sqlite),MODERATOR_HANDLES:"pack_admin"};
+  async function register(handle,email) {
+    const response=await workerRequest(env,"/api/auth/register",{
+      method:"POST",
+      body:{handle,email,displayName:handle,password:"correct-horse-battery"}
+    });
+    assert.equal(response.status,201,await response.text());
+    const token=response.headers.get("set-cookie").split(";")[0];
+    return {cookie:token};
+  }
+  const reporter=await register("reporter","reporter@example.test");
+  await register("target","target@example.test");
+  const moderator=await register("pack_admin","admin@example.test");
+  const submitted=await workerRequest(env,"/api/reports",{
+    method:"POST",cookie:reporter.cookie,
+    body:{reportedHandle:"target",reason:"harassment",details:"Repeated unwanted messages."}
+  });
+  assert.equal(submitted.status,201);
+  const modCheck=await workerRequest(env,"/api/mod/me",{cookie:moderator.cookie});
+  assert.deepEqual(await modCheck.json(),{isModerator:true});
+  const queue=await workerRequest(env,"/api/mod/reports",{cookie:moderator.cookie});
+  assert.equal(queue.status,200);
+  const reports=(await queue.json()).reports;
+  assert.equal(reports.length,1);
+  assert.equal(reports[0].reportedHandle,"target");
+  const update=await workerRequest(env,"/api/mod/reports/"+reports[0].id,{
+    method:"PATCH",cookie:moderator.cookie,body:{status:"resolved"}
+  });
+  assert.equal(update.status,200);
+  assert.deepEqual(await update.json(),{id:reports[0].id,status:"resolved"});
+  const nonModerator=await workerRequest(env,"/api/mod/reports",{cookie:reporter.cookie});
+  assert.equal(nonModerator.status,403);
+  sqlite.close();
 });
