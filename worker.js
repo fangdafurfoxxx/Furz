@@ -136,6 +136,37 @@ async function api(request, env) {
     const comment=await db.prepare("SELECT c.id,c.body,c.created_at AS createdAt,u.handle,u.display_name AS displayName FROM comments c JOIN users u ON u.id=c.user_id WHERE c.id=?").bind(result.meta.last_row_id).first();
     return json({comment},201);
   }
+
+  if(method==="GET" && path==="/api/mod/me") {
+    const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
+    const allowed=(env.MODERATOR_HANDLES||"").split(",").map(x=>x.trim().toLowerCase()).filter(Boolean);
+    return json({isModerator:allowed.includes(user.handle.toLowerCase())});
+  }
+  if(path==="/api/mod/reports" && method==="GET") {
+    const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
+    const allowed=(env.MODERATOR_HANDLES||"").split(",").map(x=>x.trim().toLowerCase()).filter(Boolean);
+    if(!allowed.includes(user.handle.toLowerCase())) return error("Moderator access required.",403);
+    const status=clean(url.searchParams.get("status")||"pending").toLowerCase();
+    if(!["pending","reviewing","resolved","dismissed","all"].includes(status)) return error("Invalid report status.");
+    const query=`SELECT r.id,r.reason,r.details,r.status,r.created_at AS createdAt,
+      reporter.handle AS reporterHandle,reported.handle AS reportedHandle
+      FROM reports r JOIN users reporter ON reporter.id=r.reporter_id
+      JOIN users reported ON reported.id=r.reported_user_id
+      ${status==="all"?"":"WHERE r.status=?"} ORDER BY CASE r.status WHEN 'pending' THEN 0 WHEN 'reviewing' THEN 1 ELSE 2 END,r.id DESC LIMIT 100`;
+    const rows=status==="all"?await db.prepare(query).all():await db.prepare(query).bind(status).all();
+    return json({reports:rows.results});
+  }
+  match=path.match(/^\\/api\\/mod\\/reports\\/(\\d+)$/);
+  if(match && method==="PATCH") {
+    const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
+    const allowed=(env.MODERATOR_HANDLES||"").split(",").map(x=>x.trim().toLowerCase()).filter(Boolean);
+    if(!allowed.includes(user.handle.toLowerCase())) return error("Moderator access required.",403);
+    const status=clean(data.status).toLowerCase();
+    if(!["reviewing","resolved","dismissed","pending"].includes(status)) return error("Choose a valid report status.");
+    const result=await db.prepare("UPDATE reports SET status=? WHERE id=?").bind(status,Number(match[1])).run();
+    if(!result.meta?.changes) return error("Report not found.",404);
+    return json({id:Number(match[1]),status});
+  }
   if(method==="POST" && path==="/api/reports") {
     const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
     const handle=clean(data.reportedHandle).toLowerCase(), reason=clean(data.reason).toLowerCase(), details=clean(data.details);
