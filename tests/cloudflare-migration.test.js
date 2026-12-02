@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import Database from "better-sqlite3";
+import worker from "../worker.js";
 
 test("Cloudflare Worker entry point parses as valid JavaScript", () => {
   const result = spawnSync(process.execPath, ["--check", "worker.js"], { encoding: "utf8" });
@@ -17,4 +18,49 @@ test("initial D1 migration creates the complete core schema", () => {
     assert.ok(tables.includes(name), "missing table: " + name);
   }
   db.close();
+});
+
+
+test("Worker health check fails closed when D1 is not configured", async () => {
+  const response = await worker.fetch(new Request("https://fuzzd.example/api/health"), {});
+  assert.equal(response.status, 503);
+  assert.match((await response.json()).error, /not configured/i);
+});
+
+test("Worker health check verifies the D1 binding before reporting healthy", async () => {
+  const db = { prepare(sql) {
+    assert.equal(sql, "SELECT 1 AS ok");
+    return { first: async () => ({ ok: 1 }) };
+  }};
+  const response = await worker.fetch(new Request("https://fuzzd.example/api/health"), { DB: db });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { status: "ok", service: "fuzzd-worker", database: "connected" });
+});
+
+test("Worker health check reports an unavailable D1 database", async () => {
+  const db = { prepare() { return { first: async () => { throw new Error("database unavailable"); } }; } };
+  const response = await worker.fetch(new Request("https://fuzzd.example/api/health"), { DB: db });
+  assert.equal(response.status, 503);
+  assert.match((await response.json()).error, /unavailable/i);
+});
+
+test("Worker rejects unsafe requests without a same-origin Origin header", async () => {
+  const db = { prepare() { throw new Error("database should not be reached"); } };
+  const request = new Request("https://fuzzd.example/api/auth/logout", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  const response = await worker.fetch(request, { DB: db });
+  assert.equal(response.status, 403);
+});
+
+test("Worker rejects unsafe requests with a cross-origin Origin header", async () => {
+  const db = { prepare() { throw new Error("database should not be reached"); } };
+  const request = new Request("https://fuzzd.example/api/auth/logout", { method: "POST", headers: { origin: "https://attacker.example", "content-type": "application/json" }, body: "{}" });
+  const response = await worker.fetch(request, { DB: db });
+  assert.equal(response.status, 403);
+});
+
+test("Worker requires JSON content type for unsafe API requests", async () => {
+  const db = { prepare() { throw new Error("database should not be reached"); } };
+  const request = new Request("https://fuzzd.example/api/auth/logout", { method: "POST", headers: { origin: "https://fuzzd.example", "content-type": "text/plain" }, body: "{}" });
+  const response = await worker.fetch(request, { DB: db });
+  assert.equal(response.status, 415);
 });
