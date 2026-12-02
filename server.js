@@ -11,7 +11,7 @@ const scrypt = promisify(scryptCallback);
 const app = express();
 const port = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === "production";
-const appOrigin = process.env.APP_ORIGIN || `http://localhost:${port}`;
+const appOrigin = process.env.APP_ORIGIN || process.env.RENDER_EXTERNAL_URL || `http://localhost:${port}`;
 const databasePath = process.env.DATABASE_PATH || "./data/fuzzd.sqlite";
 if (databasePath !== ":memory:") mkdirSync(path.dirname(path.resolve(databasePath)), { recursive: true });
 const db = new Database(databasePath);
