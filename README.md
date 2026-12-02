@@ -1,8 +1,8 @@
 # Fuzzd 🐾
 
-A dark, customizable furry-community social app. The original responsive frontend prototype remains available in `index.html`; a first persistent API foundation now lives in `server.js`.
+A customizable furry-community social app with a dark, responsive interface and an actively developed API.
 
-## Run the API locally
+## Run locally
 
 Requires Node.js 20 or newer.
 
@@ -12,46 +12,51 @@ cp .env.example .env
 npm start
 ```
 
-The API listens on `http://localhost:3000`. Check `GET /api/health` for its health status. SQLite creates its database and parent directory automatically at `DATABASE_PATH`.
+Open http://localhost:3000. The Express app serves the frontend and API from the same origin. SQLite creates its database and parent directory automatically at `DATABASE_PATH`.
 
-## API foundation
+Run automated integration tests with:
 
-- Account registration and login with Node's built-in scrypt password hashing.
-- Random opaque sessions stored as SHA-256 hashes; HttpOnly, SameSite=Strict cookies; seven-day expiry.
-- Authenticated `GET /api/auth/me` and `POST /api/auth/logout`.
-- Persistent text posts: `GET /api/posts` and authenticated `POST /api/posts`.
-- Authenticated user reports persisted in a moderation queue: `POST /api/reports`.
-- SQLite schema for users, sessions, posts and reports, with foreign keys and queue indexes.
-- Security headers, JSON size limit, auth/write rate limits, basic Origin checking and server-side validation.
-
-### Example requests
-
-Register:
 ```bash
-curl -i -c cookies.txt -H 'Content-Type: application/json' \
-  -d '{"handle":"fox_friend","email":"fox@example.com","displayName":"Fox Friend","password":"a-long-unique-password"}' \
-  http://localhost:3000/api/auth/register
+npm test
 ```
 
-Create a post using the saved session cookie:
-```bash
-curl -i -b cookies.txt -H 'Content-Type: application/json' \
-  -d '{"body":"Hello, den!"}' http://localhost:3000/api/posts
-```
+GitHub Actions runs the test suite on pushes to `main` and pull requests targeting `main`.
 
-Submit a report:
-```bash
-curl -i -b cookies.txt -H 'Content-Type: application/json' \
-  -d '{"reportedHandle":"another_user","reason":"harassment","details":"Optional context"}' \
-  http://localhost:3000/api/reports
-```
+## Working features
 
-## Production gaps
+- Sign-up and sign-in with scrypt password hashing.
+- Random opaque sessions stored as SHA-256 hashes in HttpOnly, SameSite=Strict cookies.
+- Session lookup and logout.
+- Persistent text posts and a shared feed.
+- User reports stored in a moderation queue.
+- User-generated post text is HTML-escaped before it is rendered.
+- Dark/light themes, accent colors, layout density and corner-radius preferences saved in browser localStorage.
+- API security headers, request size limits, validation, rate limits and basic same-origin / Fetch Metadata checks.
 
-This is an initial backend foundation, not a production launch. The existing browser UI is still a local demo and is not yet wired to these API routes. There is not yet an admin/moderator dashboard, email verification, password reset, account deletion/export, CSRF token flow, media storage, DMs, group membership, friend requests, comments, stories, live streaming, voice chat, or music-provider integration.
+## API routes
 
-Before public deployment: serve only over HTTPS; set `NODE_ENV=production` and the exact public `APP_ORIGIN`; use persistent encrypted database backups and a durable hosted database; add email verification and recovery; implement CSRF protection and moderator access controls; test abuse/rate-limit behavior; and connect a staffed moderation process. Never commit `.env` or secrets. Reports are durably queued but are not reviewed automatically.
+- `GET /api/health`
+- `POST /api/auth/register`
+- `POST /api/auth/login`
+- `POST /api/auth/logout`
+- `GET /api/auth/me`
+- `GET /api/posts`
+- `POST /api/posts` (authenticated)
+- `POST /api/reports` (authenticated)
 
-## Existing frontend
+## Current limitations — not ready for public launch
 
-Open `index.html` for the current responsive prototype, or serve the repository with a static web server. Theme, accent, density and corner-radius preferences are saved in browser localStorage.
+This is still an early build. Do not treat it as a production social network yet.
+
+- No email verification, password reset, account deletion/export, MFA, or formal CSRF token flow.
+- No moderator dashboard, report triage tooling, or staffed moderation operation. Reports are saved but not yet reviewed.
+- No profile editing, friend requests, comments, groups, DMs, stories, image/video uploads, live streaming, voice chat, or music integrations.
+- SQLite is suitable for local development and a small prototype, not a multi-instance production deployment.
+- The in-memory rate limiter is per-process and resets on restart.
+- Demo content may appear when the API cannot be reached; it is not real user content.
+
+Before public deployment: use HTTPS; set `NODE_ENV=production` and the exact public `APP_ORIGIN`; use a managed database and durable backups; add email verification/recovery and CSRF protection; implement moderator-only access controls and a real review process; add media validation/scanning; and run security and load testing. Never commit `.env`, database files, or secrets.
+
+## Repository safety
+
+The project ignores `.env`, SQLite files, local data and `node_modules`. Keep production credentials in your deployment provider's secret manager.
