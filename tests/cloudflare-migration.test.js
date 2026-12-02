@@ -12,9 +12,9 @@ test("Cloudflare Worker entry point parses as valid JavaScript", () => {
 
 test("initial D1 migration creates the complete core schema", () => {
   const db = new Database(":memory:");
-  db.exec(readFileSync("migrations/0001_initial.sql", "utf8"));
+  db.exec(readFileSync("migrations/0001_initial.sql", "utf8"));\n  db.exec(readFileSync("migrations/0002_rate_limits.sql", "utf8"));
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name);
-  for (const name of ["users","sessions","posts","post_likes","comments","reports","profiles","friend_requests","direct_messages"]) {
+  for (const name of ["users","sessions","posts","post_likes","comments","reports","profiles","friend_requests","direct_messages","api_rate_limits"]) {
     assert.ok(tables.includes(name), "missing table: " + name);
   }
   db.close();
@@ -84,4 +84,22 @@ test("Moderator report updates require an authenticated session", async () => {
   });
   const response = await worker.fetch(request, { DB: {} });
   assert.equal(response.status, 401);
+});
+
+
+test("Worker applies a shared D1 rate limit to sign-in attempts", async () => {
+  let count=0;
+  const db={prepare(sql){
+    if(sql.includes("INSERT INTO api_rate_limits")) return {bind(){return {first:async()=>({count:++count})};}};
+    if(sql.includes("SELECT * FROM users")) return {bind(){return {first:async()=>null};}};
+    throw new Error("Unexpected SQL: "+sql);
+  }};
+  const makeRequest=()=>new Request("https://fuzzd.example/api/auth/login",{
+    method:"POST",
+    headers:{origin:"https://fuzzd.example","content-type":"application/json","cf-connecting-ip":"203.0.113.5"},
+    body:JSON.stringify({login:"nobody",password:"not-a-real-password"})
+  });
+  for(let i=0;i<8;i++) assert.equal((await worker.fetch(makeRequest(),{DB:db})).status,401);
+  const limited=await worker.fetch(makeRequest(),{DB:db});
+  assert.equal(limited.status,429);
 });
