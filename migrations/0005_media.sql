@@ -16,3 +16,8 @@ CREATE TABLE IF NOT EXISTS media_operations (
   month TEXT PRIMARY KEY,
   uploads INTEGER NOT NULL DEFAULT 0 CHECK(uploads >= 0)
 );
+
+CREATE TABLE IF NOT EXISTS media_daily_reads (
+  day TEXT PRIMARY KEY,
+  reads INTEGER NOT NULL DEFAULT 0 CHECK(reads >= 0)
+);
