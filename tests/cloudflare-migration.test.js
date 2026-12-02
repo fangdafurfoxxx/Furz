@@ -47,9 +47,9 @@ test("Cloudflare Worker entry point parses as valid JavaScript", () => {
 test("initial D1 migration creates the complete core schema", () => {
   const db = new Database(":memory:");
   db.exec(readFileSync("migrations/0001_initial.sql", "utf8"));
-  db.exec(readFileSync("migrations/0002_rate_limits.sql", "utf8"));
+  db.exec(readFileSync("migrations/0002_rate_limits.sql", "utf8"));\n  db.exec(readFileSync("migrations/0003_groups.sql", "utf8"));
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name);
-  for (const name of ["users","sessions","posts","post_likes","comments","reports","profiles","friend_requests","direct_messages","api_rate_limits"]) {
+  for (const name of ["users","sessions","posts","post_likes","comments","reports","profiles","friend_requests","direct_messages","api_rate_limits","groups","group_members","group_posts"]) {
     assert.ok(tables.includes(name), "missing table: " + name);
   }
   db.close();
@@ -177,5 +177,35 @@ test("D1 integration: registration, reports, and moderator triage work end to en
   assert.deepEqual(await update.json(),{id:reports[0].id,status:"resolved"});
   const nonModerator=await workerRequest(env,"/api/mod/reports",{cookie:reporter.cookie});
   assert.equal(nonModerator.status,403);
+  sqlite.close();
+});
+
+
+test("D1 integration: create a community, join it, and publish a group post", async () => {
+  const sqlite=new Database(":memory:");
+  sqlite.pragma("foreign_keys = ON");
+  for(const file of ["0001_initial.sql","0002_rate_limits.sql","0003_groups.sql"]) sqlite.exec(readFileSync("migrations/"+file,"utf8"));
+  const env={DB:d1Adapter(sqlite)};
+  const registration=await workerRequest(env,"/api/auth/register",{
+    method:"POST",body:{handle:"group_owner",email:"owner@example.test",displayName:"Group Owner",password:"correct-horse-battery"}
+  });
+  assert.equal(registration.status,201,await registration.text());
+  const ownerCookie=registration.headers.get("set-cookie").split(";")[0];
+  const created=await workerRequest(env,"/api/groups",{
+    method:"POST",cookie:ownerCookie,body:{name:"Furry Artists",description:"Art, sketches, and friendly feedback."}
+  });
+  assert.equal(created.status,201);
+  const group=(await created.json()).group;
+  assert.equal(group.memberCount,1);
+  const list=await workerRequest(env,"/api/groups");
+  assert.equal((await list.json()).groups.length,1);
+  const post=await workerRequest(env,"/api/groups/"+group.id+"/posts",{
+    method:"POST",cookie:ownerCookie,body:{body:"Welcome to our new art den!"}
+  });
+  assert.equal(post.status,201);
+  const detail=await workerRequest(env,"/api/groups/"+group.id);
+  const payload=await detail.json();
+  assert.equal(payload.posts.length,1);
+  assert.equal(payload.posts[0].body,"Welcome to our new art den!");
   sqlite.close();
 });
