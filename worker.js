@@ -168,7 +168,7 @@ async function api(request, env) {
     return json({user:{id:target.id,handle:target.handle,displayName:target.display_name,createdAt:target.created_at,profile:profile||{bio:"",species:"",pronouns:"",location:"",website:"",updatedAt:null},friendship:friendship?{id:friendship.id,status:friendship.status,direction:friendship.requester_id===viewer.id?"outgoing":"incoming"}:null,isMe:Boolean(viewer&&viewer.id===target.id)}});
   }
 
-  if(method==="POST" && path.match(/^\\/api\\/friends\\/[a-z0-9_]{3,24}$/)) {
+  if(method==="POST" && path.startsWith("/api/friends/") && !path.includes("/requests/")) {
     const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
     const handle=path.split("/").pop().toLowerCase(), target=await db.prepare("SELECT id FROM users WHERE handle=?").bind(handle).first();
     if(!target) return error("Account not found.",404);
@@ -183,7 +183,7 @@ async function api(request, env) {
     const result=await db.prepare("INSERT INTO friend_requests(requester_id,recipient_id,status) VALUES(?,?,'pending')").bind(user.id,target.id).run();
     return json({requestId:result.meta.last_row_id,status:"pending"},201);
   }
-  match=path.match(/^\\/api\\/friends\\/requests\\/(\\d+)$/);
+  match=path.startsWith("/api/friends/requests/") ? [null,path.split("/").pop()] : null;
   if(match && method==="POST") {
     const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
     const action=clean(data.action);
@@ -193,7 +193,7 @@ async function api(request, env) {
     await db.prepare("UPDATE friend_requests SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(action==="accept"?"accepted":"declined",reqRow.id).run();
     return json({status:action==="accept"?"accepted":"declined"});
   }
-  match=path.match(/^\\/api\\/friends\\/([a-z0-9_]{3,24})$/);
+  match=path.startsWith("/api/friends/") ? [null,path.split("/").pop()] : null;
   if(match && method==="DELETE") {
     const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
     const target=await db.prepare("SELECT id FROM users WHERE handle=?").bind(match[1].toLowerCase()).first();
@@ -201,7 +201,7 @@ async function api(request, env) {
     await db.prepare("DELETE FROM friend_requests WHERE status='accepted' AND ((requester_id=? AND recipient_id=?) OR (requester_id=? AND recipient_id=?))").bind(user.id,target.id,target.id,user.id).run();
     return new Response(null,{status:204});
   }
-  match=path.match(/^\\/api\\/messages\\/([a-z0-9_]{3,24})$/);
+  match=path.startsWith("/api/messages/") ? [null,path.split("/").pop()] : null;
   if(match && (method==="GET" || method==="POST")) {
     const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
     const target=await db.prepare("SELECT id,handle,display_name AS displayName FROM users WHERE handle=?").bind(match[1].toLowerCase()).first();
