@@ -20,7 +20,7 @@ async function previewApi(route,options={}){
   if(path==="/api/auth/logout"){s.user=null;return ok({});}
   if(path==="/api/posts"&&method==="GET"){const follows=s.follows||[];return {posts:url.searchParams.get("scope")==="following"?s.posts.filter(p=>p.handle===s.user?.handle||follows.includes(p.handle)):s.posts};}
   if(path==="/api/posts"&&method==="POST"){const post={id:"local-"+Date.now(),handle:s.user?.handle||"you",displayName:s.user?.displayName||"You",body:body.body||"",createdAt:"Just now",likeCount:0,commentCount:0,mediaKey:"",demo:false};s.posts.unshift(post);return ok({post});}
-  m=path.match(/^\\/api\\/users\\/([^/]+)\\/follow$/);if(m&&method==="POST"){s.follows=s.follows||[];if(!s.follows.includes(m[1]))s.follows.push(m[1]);return ok({following:true,handle:m[1]});}if(m&&method==="DELETE"){s.follows=(s.follows||[]).filter(x=>x!==m[1]);return ok({following:false,handle:m[1]});}
+  m=path.match(/^\/api\/users\/([^/]+)\/follow$/);if(m&&method==="POST"){s.follows=s.follows||[];if(!s.follows.includes(m[1]))s.follows.push(m[1]);return ok({following:true,handle:m[1]});}if(m&&method==="DELETE"){s.follows=(s.follows||[]).filter(x=>x!==m[1]);return ok({following:false,handle:m[1]});}
   if(path==="/api/stories"&&method==="GET")return {stories:s.stories};
   if(path==="/api/stories"&&method==="POST"){const story={id:"story-"+Date.now(),handle:s.user?.handle||"you",body:body.body,createdAt:"Just now"};s.stories.unshift(story);return ok({story});}
   let m=path.match(/^\/api\/posts\/([^/]+)\/likes$/);if(m&&method==="POST"){const p=s.posts.find(x=>String(x.id)===m[1]);if(p){p.likedByMe=!p.likedByMe;p.likeCount=Math.max(0,(p.likeCount||0)+(p.likedByMe?1:-1));}return ok({liked:!!p?.likedByMe,likeCount:p?.likeCount||0});}
