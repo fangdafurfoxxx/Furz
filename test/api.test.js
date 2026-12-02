@@ -59,9 +59,33 @@ test("account, session, feed and report API work end-to-end", async () => {
     const postText = '<img src=x onerror="alert(1)"> hello pack';
     const created = await request("/api/posts", { method: "POST", headers: { cookie }, body: JSON.stringify({ body: postText }) });
     assert.equal(created.status, 201);
-    assert.equal((await created.json()).post.body, postText);
-    const feed = await request("/api/posts");
-    assert.equal((await feed.json()).posts[0].body, postText);
+    const createdPost = (await created.json()).post;
+    assert.equal(createdPost.body, postText);
+    const postId = createdPost.id;
+
+    const like = await request(`/api/posts/${postId}/likes`, { method: "POST", headers: { cookie } });
+    assert.equal(like.status, 200);
+    assert.deepEqual(await like.json(), { liked: true, likeCount: 1 });
+
+    const comment = await request(`/api/posts/${postId}/comments`, { method: "POST", headers: { cookie }, body: JSON.stringify({ body: "Love this post!" }) });
+    assert.equal(comment.status, 201);
+    assert.equal((await comment.json()).comment.body, "Love this post!");
+
+    const feed = await request("/api/posts", { headers: { cookie } });
+    const feedPost = (await feed.json()).posts[0];
+    assert.equal(feedPost.body, postText);
+    assert.equal(feedPost.likeCount, 1);
+    assert.equal(feedPost.commentCount, 1);
+    assert.equal(feedPost.likedByMe, 1);
+
+    const comments = await request(`/api/posts/${postId}/comments`);
+    assert.equal((await comments.json()).comments[0].body, "Love this post!");
+
+    const clientScript = await fetch(origin + "/app.js");
+    assert.equal(clientScript.status, 200);
+    const scriptText = await clientScript.text();
+    assert.match(scriptText, /const escapeHTML/);
+    assert.match(scriptText, /escapeHTML\(post\.body/);
 
     const report = await request("/api/reports", { method: "POST", headers: { cookie }, body: JSON.stringify({ reportedHandle: "wolf_pal", reason: "harassment", details: "Please review this account." }) });
     assert.equal(report.status, 201);
