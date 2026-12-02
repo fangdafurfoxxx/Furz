@@ -183,6 +183,43 @@ test("D1 integration: registration, reports, and moderator triage work end to en
 
 
 
+
+test("D1 integration: image upload is stored, attached to a post, and served safely", async () => {
+  const sqlite=new Database(":memory:");
+  sqlite.pragma("foreign_keys = ON");
+  for(const file of ["0001_initial.sql","0002_rate_limits.sql","0003_groups.sql","0004_stories.sql","0005_media.sql"]) sqlite.exec(readFileSync("migrations/"+file,"utf8"));
+  const objects=new Map();
+  const MEDIA={
+    async put(key,value,options){objects.set(key,{bytes:new Uint8Array(value),httpMetadata:options.httpMetadata});},
+    async get(key){const item=objects.get(key);return item?{body:new Response(item.bytes).body,httpMetadata:item.httpMetadata}:null;},
+    async delete(key){objects.delete(key);}
+  };
+  const env={DB:d1Adapter(sqlite),MEDIA};
+  const registration=await workerRequest(env,"/api/auth/register",{
+    method:"POST",body:{handle:"media_artist",email:"media@example.test",displayName:"Media Artist",password:"correct-horse-battery"}
+  });
+  assert.equal(registration.status,201);
+  const cookie=registration.headers.get("set-cookie").split(";")[0];
+  const form=new FormData();
+  form.set("file",new File([new Uint8Array([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0x00])],"art.png",{type:"image/png"}));
+  const uploadRequest=new Request("https://fuzzd.example/api/media",{method:"POST",headers:{origin:"https://fuzzd.example",cookie,"cf-connecting-ip":"203.0.113.11"},body:form});
+  const uploaded=await worker.fetch(uploadRequest,env);
+  assert.equal(uploaded.status,201,await uploaded.text());
+  const media=await uploaded.json();
+  assert.equal(media.mediaType,"image/png");
+  const post=await workerRequest(env,"/api/posts",{method:"POST",cookie,body:{body:"Fresh art!",mediaKey:media.mediaKey}});
+  assert.equal(post.status,201);
+  const feed=await workerRequest(env,"/api/posts");
+  const item=(await feed.json()).posts[0];
+  assert.equal(item.mediaKey,media.mediaKey);
+  assert.equal(item.mediaType,"image/png");
+  const served=await workerRequest(env,media.url);
+  assert.equal(served.status,200);
+  assert.equal(served.headers.get("content-type"),"image/png");
+  assert.equal((await served.arrayBuffer()).byteLength,9);
+  sqlite.close();
+});
+
 test("D1 integration: stories publish, appear in the feed, and expire after 24 hours", async () => {
   const sqlite=new Database(":memory:");
   sqlite.pragma("foreign_keys = ON");
