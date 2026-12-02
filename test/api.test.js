@@ -74,8 +74,11 @@ test("account, session, feed and report API work end-to-end", async () => {
     const afterLogout = await request("/api/auth/me", { headers: { cookie } });
     assert.equal(afterLogout.status, 401);
   } finally {
-    child.kill("SIGTERM");
-    await new Promise(resolve => child.once("exit", resolve));
+    if (child.exitCode === null) {
+      const exited = new Promise(resolve => child.once("exit", resolve));
+      child.kill("SIGTERM");
+      await exited;
+    }
     await rm(directory, { recursive: true, force: true });
   }
 });
