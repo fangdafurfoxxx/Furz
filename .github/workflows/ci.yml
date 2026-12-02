@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, cloudflare-free-hosting]
+    branches: [main, cloudflare-free-hosting, worker-health-security-tests]
   pull_request:
     branches: [main]
 
