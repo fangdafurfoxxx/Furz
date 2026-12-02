@@ -90,6 +90,33 @@ async function api(request, env) {
     }
   }
 
+  if(method==="POST" && (path==="/api/auth/password-reset" || path==="/api/auth/password-reset/confirm") && !(await rateLimit(request,db,"password-reset",5,3600000))) return error("Too many password reset attempts. Try again later.",429);
+  if(method==="POST" && path==="/api/auth/password-reset") {
+    const email=clean(data.email).toLowerCase();
+    if(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)||email.length>254) return error("Enter a valid email address.");
+    const generic={message:"If an account exists for that email, a password reset link will be sent."};
+    const account=await db.prepare("SELECT id FROM users WHERE email=?").bind(email).first();
+    if(!account) return json(generic);
+    if(!env.RESEND_API_KEY || !env.FUZZD_FROM_EMAIL || !env.APP_URL) return error("Password recovery email is not configured yet. Please contact support.",503);
+    const token=randomToken(),tokenHash=await hash(token),expiresAt=Date.now()+3600000;
+    await db.prepare("DELETE FROM password_resets WHERE user_id=? OR expires_at<?").bind(account.id,Date.now()).run();
+    await db.prepare("INSERT INTO password_resets(token_hash,user_id,expires_at) VALUES(?,?,?)").bind(tokenHash,account.id,expiresAt).run();
+    const resetUrl=new URL("/?reset="+encodeURIComponent(token),env.APP_URL).toString();
+    const mail=await fetch("https://api.resend.com/emails",{method:"POST",headers:{"authorization":"Bearer "+env.RESEND_API_KEY,"content-type":"application/json"},body:JSON.stringify({from:env.FUZZD_FROM_EMAIL,to:[email],subject:"Reset your Fuzzd password",text:"We received a request to reset your Fuzzd password. This link expires in one hour:\\n\\n"+resetUrl+"\\n\\nIf you did not request this, you can ignore this email."})});
+    if(!mail.ok) { await db.prepare("DELETE FROM password_resets WHERE token_hash=?").bind(tokenHash).run(); return error("We couldn't send the reset email. Please try again later.",502); }
+    return json(generic);
+  }
+  if(method==="POST" && path==="/api/auth/password-reset/confirm") {
+    const token=clean(data.token),password=typeof data.password==="string"?data.password:"";
+    if(!/^[A-Za-z0-9_-]{40,50}$/.test(token)) return error("This reset link is invalid or has expired.",400);
+    if(password.length<12||password.length>128) return error("Password must be 12–128 characters.");
+    const reset=await db.prepare("SELECT user_id FROM password_resets WHERE token_hash=? AND expires_at>?").bind(await hash(token),Date.now()).first();
+    if(!reset) return error("This reset link is invalid or has expired.",400);
+    await db.prepare("UPDATE users SET password_hash=? WHERE id=?").bind(await passwordHash(password),reset.user_id).run();
+    await db.prepare("DELETE FROM password_resets WHERE user_id=?").bind(reset.user_id).run();
+    await db.prepare("DELETE FROM sessions WHERE user_id=?").bind(reset.user_id).run();
+    return json({message:"Password updated. Please sign in with your new password."});
+  }
   if((method==="POST" && (path==="/api/auth/register" || path==="/api/auth/login")) && !(await rateLimit(request,db,"auth",8))) return error("Too many sign-in attempts. Try again in a minute.",429);
   if(method==="POST" && path==="/api/auth/register") {
     const handle=clean(data.handle).toLowerCase(), email=clean(data.email).toLowerCase();
