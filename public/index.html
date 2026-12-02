@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#111019">
+  <meta name="description" content="Fuzzd — your corner of the internet. Find your pack and let your fursona shine.">
+  <title>Fuzzd — Find your pack</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/fuzzd-mark.svg">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="top">
+    <a class="logo" href="/" aria-label="Fuzzd home"><img class="logo-mark" src="/assets/fuzzd-mark.svg" alt=""><span>fuzzd.</span></a>
+    <input id="search" placeholder="Search your pack…" aria-label="Search">
+    <button class="plain" id="account" type="button">Sign in</button>
+    <button class="primary" id="newPost" type="button">＋ Create</button>
+  </header>
+  <div class="shell">
+    <aside class="sidebar">
+      <nav id="nav" aria-label="Main navigation">
+        <button class="active" data-page="home">⌂　Home</button>
+        <button data-page="explore">⌕　Explore</button>
+        <button data-page="messages">✉　Messages</button>
+        <button data-page="groups">♧　Communities</button>
+        <button data-page="live">◉　Live & voice</button>
+        <button data-page="music">♫　Music</button>
+        <button data-page="profile">◉　My profile</button>
+        <button data-page="settings">⚙　Customize</button>
+      </nav>
+      <p class="hint">🐾 Your corner of the internet.<br><br>Be kind, find your pack, and let your fursona shine.</p>
+    </aside>
+    <main id="content" aria-live="polite"></main>
+    <aside class="right">
+      <section class="panel"><h3>✨ Pals you might like</h3><p>🐺 <b>mossy.mutt</b> <button class="follow">Add</button></p><p>🦊 <b>kiwi.kitsune</b> <button class="follow">Add</button></p><p>🦝 <b>river.raccoon</b> <button class="follow">Add</button></p></section>
+      <section class="panel"><h3>🌿 Trending in the den</h3><p>#FursuitFriday</p><p>#ArtFight</p><p>#CozyGamers</p></section>
+    </aside>
+  </div>
+  <nav class="mobile" aria-label="Mobile navigation"><button data-go="home">⌂</button><button data-go="explore">⌕</button><button id="mobilePost">＋</button><button data-go="messages">✉</button><button data-go="profile">◉</button></nav>
+  <dialog id="dialog"><form id="postForm"><h2>Create a post</h2><textarea id="caption" maxlength="1800" placeholder="What's happening in your world?" required></textarea><input id="art" maxlength="180" placeholder="Optional artwork title"><div class="actions"><button class="plain" type="button" data-action="close-post">Cancel</button><button class="primary" id="share" type="submit">Share</button></div></form></dialog>
+  <dialog id="authDialog"><form id="authForm"><h2 id="authTitle">Welcome to Fuzzd</h2><p class="muted" id="authDescription">Sign in to find your pack.</p><div id="loginField"><label for="authLogin">Handle or email</label><input id="authLogin" autocomplete="username" maxlength="254" required></div><div id="registerFields" hidden><label for="authHandle">Choose a handle</label><input id="authHandle" autocomplete="nickname" maxlength="24"><label for="authEmail">Email</label><input id="authEmail" type="email" autocomplete="email" maxlength="254"><label for="authDisplayName">Display name</label><input id="authDisplayName" maxlength="40" autocomplete="name"></div><label for="authPassword">Password</label><input id="authPassword" type="password" autocomplete="current-password" minlength="12" maxlength="128" required><p class="muted" id="passwordHint">Use your Fuzzd password.</p><div class="actions"><button class="plain" type="button" data-action="close-auth">Cancel</button><button class="plain" type="button" id="switchAuth">Create account</button><button class="primary" type="submit" id="authSubmit">Sign in</button></div></form></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script src="/app.js" defer></script>
+</body>
+</html>
