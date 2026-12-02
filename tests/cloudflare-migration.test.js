@@ -64,3 +64,24 @@ test("Worker requires JSON content type for unsafe API requests", async () => {
   const response = await worker.fetch(request, { DB: db });
   assert.equal(response.status, 415);
 });
+
+
+test("Moderator identity endpoint requires an authenticated session", async () => {
+  const response = await worker.fetch(new Request("https://fuzzd.example/api/mod/me"), { DB: {} });
+  assert.equal(response.status, 401);
+});
+
+test("Moderator report queue requires an authenticated session", async () => {
+  const response = await worker.fetch(new Request("https://fuzzd.example/api/mod/reports"), { DB: {} });
+  assert.equal(response.status, 401);
+});
+
+test("Moderator report updates require an authenticated session", async () => {
+  const request = new Request("https://fuzzd.example/api/mod/reports/12", {
+    method: "PATCH",
+    headers: { origin: "https://fuzzd.example", "content-type": "application/json" },
+    body: JSON.stringify({ status: "resolved" })
+  });
+  const response = await worker.fetch(request, { DB: {} });
+  assert.equal(response.status, 401);
+});
