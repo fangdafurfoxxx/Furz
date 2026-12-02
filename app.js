@@ -10,6 +10,8 @@ let active = "home";
 let user = null;
 let posts = [...demoPosts];
 let liked = new Set();
+const commentCache = new Map();
+const openComments = new Set();
 let prefs = {};
 let authMode = "login";
 
@@ -55,17 +57,21 @@ function postCard(post, index) {
   const displayName = escapeHTML(post.displayName || post.handle || "Fuzzd member");
   const body = escapeHTML(post.body || "").replace(/\n/g, "<br>");
   const id = escapeHTML(post.id);
-  const likedNow = liked.has(String(post.id));
+  const likedNow = Boolean(post.likedByMe) || liked.has(String(post.id));
+  const likeCount = Number(post.likeCount || 0);
+  const commentCount = Number(post.commentCount || 0);
+  const comments = commentCache.get(String(post.id)) || [];
+  const commentsOpen = openComments.has(String(post.id));
   return `<article class="post">
     <div class="posthead"><div class="avatar">${avatarFor(post.handle)}</div><div><b>${displayName}</b><div class="muted">@${handle} · ${escapeHTML(post.createdAt || "just now")}</div></div>
       <button class="follow" type="button" data-action="report" data-user="${handle}" aria-label="Report @${handle}">•••</button>
     </div>
     <div class="postbody"><p>${body}</p><div class="postactions">
-      <button type="button" data-action="like" data-post="${id}" aria-label="Like post">${likedNow ? "♥" : "♡"}</button>
-      <button type="button" data-action="comments" aria-label="Comments">♧</button>
+      <button type="button" data-action="like" data-post="${id}" aria-label="Like post">${likedNow ? "♥" : "♡"} ${likeCount}</button>
+      <button type="button" data-action="comments" data-post="${id}" aria-label="Comments">♧ ${commentCount}</button>
       <button type="button" data-action="share" aria-label="Share post">↗</button>
       <button class="push" type="button" data-action="save" aria-label="Save post">♧</button>
-    </div><small class="muted">${post.demo ? "Preview post · demo content" : "Community post"}</small></div>
+    </div><section class="comments" ${commentsOpen ? "" : "hidden"}><div class="comment-list">${comments.map(comment => `<p><b>@${escapeHTML(comment.handle)}</b> ${escapeHTML(comment.body)}</p>`).join("")}</div>${user ? `<form class="comment-form" data-post-comment="${id}"><input name="body" maxlength="1000" placeholder="Add a comment…" required><button class="primary" type="submit">Send</button></form>` : `<p class="muted">Sign in to join the conversation.</p>`}</section><small class="muted">${post.demo ? "Preview post · demo content" : "Community post"}</small></div>
   </article>`;
 }
 function renderHome() {
@@ -191,13 +197,42 @@ $("#content").addEventListener("click", async event => {
       toast("Report submitted to the moderation queue.");
     } catch (error) { toast(error.message); }
   } else if (action === "like") {
-    const id = button.dataset.post;
-    liked.has(id) ? liked.delete(id) : liked.add(id);
+    if (!user) return openAuth();
+    try {
+      await api(`/api/posts/${encodeURIComponent(button.dataset.post)}/likes`, { method: "POST" });
+      await refreshFeed();
+    } catch (error) { toast(error.message); }
+  } else if (action === "comments") {
+    const id = String(button.dataset.post);
+    if (!openComments.has(id)) {
+      openComments.add(id);
+      try {
+        const result = await api(`/api/posts/${encodeURIComponent(id)}/comments`);
+        commentCache.set(id, result.comments);
+      } catch (error) { toast(error.message); }
+    } else openComments.delete(id);
     render();
-  } else if (action === "comments") toast("Comments are coming in a later release.");
+  }
   else if (action === "share") toast("Post sharing links are coming soon.");
   else if (action === "save") toast("Post saving is coming soon.");
   else if (action === "open-auth") openAuth();
+});
+$("#content").addEventListener("submit", async event => {
+  const form = event.target.closest("form[data-post-comment]");
+  if (!form) return;
+  event.preventDefault();
+  if (!user) return openAuth();
+  const postId = form.dataset.postComment;
+  const input = form.elements.body;
+  const body = input.value.trim();
+  if (!body) return;
+  try {
+    await api(`/api/posts/${encodeURIComponent(postId)}/comments`, { method: "POST", body: JSON.stringify({ body }) });
+    const result = await api(`/api/posts/${encodeURIComponent(postId)}/comments`);
+    commentCache.set(String(postId), result.comments);
+    await refreshFeed();
+    render();
+  } catch (error) { toast(error.message); }
 });
 document.querySelectorAll('[data-action="close-post"]').forEach(button => button.addEventListener("click", () => $("#dialog").close()));
 document.querySelectorAll('[data-action="close-auth"]').forEach(button => button.addEventListener("click", () => $("#authDialog").close()));
