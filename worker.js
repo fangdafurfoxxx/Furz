@@ -175,7 +175,7 @@ async function api(request, env) {
     await db.prepare("INSERT INTO group_members(group_id,user_id,role) VALUES(?,?,'owner')").bind(groupId,user.id).run();
     return json({group:{id:groupId,name,slug,description,memberCount:1,isMember:true}},201);
   }
-  match=path.match(/^\\/api\\/groups\\/(\\d+)$/);
+  match=path.match(/^\/api\/groups\/(\d+)$/);
   if(match && method==="GET") {
     const viewer=await currentUser(request,db), id=Number(match[1]);
     const group=await db.prepare(`SELECT g.id,g.name,g.slug,g.description,g.created_at AS createdAt,u.handle AS ownerHandle,
@@ -186,7 +186,7 @@ async function api(request, env) {
     const posts=await db.prepare("SELECT p.id,p.body,p.created_at AS createdAt,u.handle,u.display_name AS displayName FROM group_posts p JOIN users u ON u.id=p.user_id WHERE p.group_id=? ORDER BY p.id DESC LIMIT 50").bind(id).all();
     return json({group,posts:posts.results});
   }
-  match=path.match(/^\\/api\\/groups\\/(\\d+)\\/join$/);
+  match=path.match(/^\/api\/groups\/(\d+)\/join$/);
   if(match && method==="POST") {
     const user=await requireUser(request,db); if(!user) return error("Sign in to join a community.",401);
     const id=Number(match[1]), group=await db.prepare("SELECT id FROM groups WHERE id=?").bind(id).first();
@@ -194,7 +194,7 @@ async function api(request, env) {
     await db.prepare("INSERT OR IGNORE INTO group_members(group_id,user_id,role) VALUES(?,?,'member')").bind(id,user.id).run();
     return json({joined:true});
   }
-  match=path.match(/^\\/api\\/groups\\/(\\d+)\\/posts$/);
+  match=path.match(/^\/api\/groups\/(\d+)\/posts$/);
   if(match && method==="POST") {
     if(!(await rateLimit(request,db,"group-posts",20))) return error("Too many community posts. Please wait a minute.",429);
     const user=await requireUser(request,db); if(!user) return error("Sign in to post in a community.",401);
