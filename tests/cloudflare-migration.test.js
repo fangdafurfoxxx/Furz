@@ -217,6 +217,9 @@ test("D1 integration: image upload is stored, attached to a post, and served saf
   assert.equal(served.status,200);
   assert.equal(served.headers.get("content-type"),"image/png");
   assert.equal((await served.arrayBuffer()).byteLength,9);
+  const servedAgain=await workerRequest(env,media.url);
+  assert.equal(servedAgain.status,200);
+  assert.equal(sqlite.prepare("SELECT reads FROM media_daily_reads").get().reads,2);
   sqlite.close();
 });
 
