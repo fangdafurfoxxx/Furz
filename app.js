@@ -121,8 +121,8 @@ function renderAuthMode() {
   const registering = authMode === "register";
   $("#authTitle").textContent = registering ? "Join the pack" : "Welcome to Fuzzd";
   $("#authDescription").textContent = registering ? "Create your own corner of the den." : "Sign in to find your pack.";
-  $("#authLogin").parentElement.querySelector("label").textContent = registering ? "Account login" : "Handle or email";
-  $("#authLogin").closest("label");
+  $("#loginField").hidden = registering;
+  $("#authLogin").required = !registering;
   $("#registerFields").hidden = !registering;
   $("#authHandle").required = registering;
   $("#authEmail").required = registering;
