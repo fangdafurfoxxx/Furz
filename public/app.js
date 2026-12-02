@@ -102,5 +102,6 @@ $("#content").addEventListener("submit",async e=>{
 });
 document.querySelectorAll('[data-action="close-post"]').forEach(b=>b.addEventListener("click",()=>$("#dialog").close()));document.querySelectorAll('[data-action="close-auth"]').forEach(b=>b.addEventListener("click",()=>$("#authDialog").close()));
 $("#search").addEventListener("keydown",e=>{if(e.key==="Enter"){go("explore");toast("Search is not connected yet.");}});
-async function refreshModeratorNav(){const nav=$("#moderationNav");if(!nav)return;nav.hidden=true;if(!user)return;try{const result=await api("/api/mod/me");nav.hidden=!result.isModerator;}catch{nav.hidden=true;}}\nasync function boot(){apply();try{user=(await api("/api/auth/me")).user;}catch{user=null;}updateAccount();await refreshModeratorNav();await refreshFeed();render();}
+async function refreshModeratorNav(){const nav=$("#moderationNav");if(!nav)return;nav.hidden=true;if(!user)return;try{const result=await api("/api/mod/me");nav.hidden=!result.isModerator;}catch{nav.hidden=true;}}
+async function boot(){apply();try{user=(await api("/api/auth/me")).user;}catch{user=null;}updateAccount();await refreshModeratorNav();await refreshFeed();render();}
 boot();
