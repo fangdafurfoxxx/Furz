@@ -28,7 +28,7 @@ GitHub Actions runs the test suite on pushes to `main` and pull requests targeti
 - Random opaque sessions stored as SHA-256 hashes in HttpOnly, SameSite=Strict cookies.
 - Session lookup and logout.
 - Persistent text posts and a shared feed.
-- User reports stored in a moderation queue.
+- User reports stored in a moderation queue.\n- Editable fursona profiles with bio, species, pronouns, location and HTTPS website fields.\n- Friend requests with incoming/outgoing lists, accept/decline and removal.\n- Persistent one-to-one direct messages restricted to accepted friends.
 - User-generated post text is HTML-escaped before it is rendered.
 - Dark/light themes, accent colors, layout density and corner-radius preferences saved in browser localStorage.
 - API security headers, request size limits, validation, rate limits and basic same-origin / Fetch Metadata checks.
@@ -42,7 +42,7 @@ GitHub Actions runs the test suite on pushes to `main` and pull requests targeti
 - `GET /api/auth/me`
 - `GET /api/posts`
 - `POST /api/posts` (authenticated)
-- `POST /api/reports` (authenticated)
+- `POST /api/reports` (authenticated)\n- `GET /api/users/:handle` (public profile)\n- `PUT /api/profile` (authenticated profile edit)\n- `GET /api/friends` (authenticated friend list and requests)\n- `POST /api/friends/:handle` (send request)\n- `POST /api/friends/requests/:requestId` (accept/decline)\n- `DELETE /api/friends/:handle` (remove friend)\n- `GET /api/messages/:handle` and `POST /api/messages/:handle` (accepted friends only)
 
 ## Current limitations — not ready for public launch
 
@@ -50,7 +50,7 @@ This is still an early build. Do not treat it as a production social network yet
 
 - No email verification, password reset, account deletion/export, MFA, or formal CSRF token flow.
 - No moderator dashboard, report triage tooling, or staffed moderation operation. Reports are saved but not yet reviewed.
-- No profile editing, friend requests, comments, groups, DMs, stories, image/video uploads, live streaming, voice chat, or music integrations.
+- The profile, friend-request and one-to-one text messaging APIs are implemented; the current browser UI still needs dedicated profile and inbox screens.\n- No groups, stories, image/video uploads, live streaming, voice chat, or music integrations.
 - SQLite is suitable for local development and a small prototype, not a multi-instance production deployment.
 - The in-memory rate limiter is per-process and resets on restart.
 - Demo content may appear when the API cannot be reached; it is not real user content.
