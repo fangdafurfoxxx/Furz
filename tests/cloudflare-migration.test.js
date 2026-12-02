@@ -38,7 +38,8 @@ async function workerRequest(env, path, {method="GET", body:payload, cookie}={})
   });
   return worker.fetch(request,env);
 }
-\ntest("Cloudflare Worker entry point parses as valid JavaScript", () => {
+
+test("Cloudflare Worker entry point parses as valid JavaScript", () => {
   const result = spawnSync(process.execPath, ["--check", "worker.js"], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr || result.stdout);
 });
