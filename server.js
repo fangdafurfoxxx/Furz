@@ -41,6 +41,20 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
   CREATE INDEX IF NOT EXISTS posts_feed_idx ON posts(id DESC);
+  CREATE TABLE IF NOT EXISTS post_likes (
+    post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY(post_id, user_id)
+  );
+  CREATE TABLE IF NOT EXISTS comments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    body TEXT NOT NULL CHECK(length(body) BETWEEN 1 AND 1000),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS comments_post_idx ON comments(post_id, id);
   CREATE TABLE IF NOT EXISTS reports (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     reporter_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -109,13 +123,18 @@ function issueSession(userId, req, res) {
     .run(hashToken(token), userId, Date.now() + sessionMaxAge);
   res.cookie("fuzzd_session", token, sessionCookie);
 }
+function findSession(token) {
+  if (!token) return null;
+  return db.prepare(`SELECT users.* FROM sessions JOIN users ON users.id=sessions.user_id
+    WHERE sessions.token_hash=? AND sessions.expires_at>?`).get(hashToken(token), Date.now()) || null;
+}
+function optionalAuth(req, _res, next) {
+  req.user = findSession(req.cookies?.fuzzd_session);
+  next();
+}
 function requireAuth(req, res, next) {
-  const token = req.cookies?.fuzzd_session;
-  if (!token) return res.status(401).json({ error: "Sign in to continue." });
-  const session = db.prepare(`SELECT users.* FROM sessions JOIN users ON users.id=sessions.user_id
-    WHERE sessions.token_hash=? AND sessions.expires_at>?`).get(hashToken(token), Date.now());
-  if (!session) return res.status(401).json({ error: "Your session expired. Please sign in again." });
-  req.user = session;
+  req.user = findSession(req.cookies?.fuzzd_session);
+  if (!req.user) return res.status(401).json({ error: "Sign in to continue." });
   next();
 }
 
@@ -158,10 +177,15 @@ app.post("/api/auth/logout", (req, res) => {
 });
 app.get("/api/auth/me", requireAuth, (req, res) => res.json({ user: publicUser(req.user) }));
 
-app.get("/api/posts", (_req, res) => {
+app.get("/api/posts", optionalAuth, (req, res) => {
   const rows = db.prepare(`SELECT posts.id, posts.body, posts.created_at AS createdAt,
-    users.handle, users.display_name AS displayName
-    FROM posts JOIN users ON users.id=posts.user_id ORDER BY posts.id DESC LIMIT 50`).all();
+    users.handle, users.display_name AS displayName,
+    (SELECT COUNT(*) FROM post_likes WHERE post_id=posts.id) AS likeCount,
+    (SELECT COUNT(*) FROM comments WHERE post_id=posts.id) AS commentCount,
+    CASE WHEN ? IS NULL THEN 0 ELSE EXISTS(
+      SELECT 1 FROM post_likes WHERE post_id=posts.id AND user_id=?
+    ) END AS likedByMe
+    FROM posts JOIN users ON users.id=posts.user_id ORDER BY posts.id DESC LIMIT 50`).all(req.user?.id ?? null, req.user?.id ?? null);
   res.json({ posts: rows });
 });
 app.post("/api/posts", requireAuth, writeLimiter, (req, res) => {
@@ -170,6 +194,39 @@ app.post("/api/posts", requireAuth, writeLimiter, (req, res) => {
   const result = db.prepare("INSERT INTO posts(user_id,body) VALUES(?,?)").run(req.user.id, body);
   const post = db.prepare("SELECT id,body,created_at AS createdAt FROM posts WHERE id=?").get(result.lastInsertRowid);
   res.status(201).json({ post: { ...post, handle: req.user.handle, displayName: req.user.display_name } });
+});
+
+app.post("/api/posts/:postId/likes", requireAuth, writeLimiter, (req, res) => {
+  const postId = Number(req.params.postId);
+  if (!Number.isSafeInteger(postId) || postId < 1) return res.status(400).json({ error: "Invalid post ID." });
+  if (!db.prepare("SELECT 1 FROM posts WHERE id=?").get(postId)) return res.status(404).json({ error: "Post not found." });
+  const existing = db.prepare("SELECT 1 FROM post_likes WHERE post_id=? AND user_id=?").get(postId, req.user.id);
+  if (existing) db.prepare("DELETE FROM post_likes WHERE post_id=? AND user_id=?").run(postId, req.user.id);
+  else db.prepare("INSERT INTO post_likes(post_id,user_id) VALUES(?,?)").run(postId, req.user.id);
+  const likeCount = db.prepare("SELECT COUNT(*) AS count FROM post_likes WHERE post_id=?").get(postId).count;
+  res.json({ liked: !existing, likeCount });
+});
+app.get("/api/posts/:postId/comments", (req, res) => {
+  const postId = Number(req.params.postId);
+  if (!Number.isSafeInteger(postId) || postId < 1) return res.status(400).json({ error: "Invalid post ID." });
+  if (!db.prepare("SELECT 1 FROM posts WHERE id=?").get(postId)) return res.status(404).json({ error: "Post not found." });
+  const comments = db.prepare(`SELECT comments.id, comments.body, comments.created_at AS createdAt,
+    users.handle, users.display_name AS displayName
+    FROM comments JOIN users ON users.id=comments.user_id
+    WHERE comments.post_id=? ORDER BY comments.id ASC LIMIT 100`).all(postId);
+  res.json({ comments });
+});
+app.post("/api/posts/:postId/comments", requireAuth, writeLimiter, (req, res) => {
+  const postId = Number(req.params.postId);
+  const body = clean(req.body?.body);
+  if (!Number.isSafeInteger(postId) || postId < 1) return res.status(400).json({ error: "Invalid post ID." });
+  if (!body || body.length > 1000) return res.status(400).json({ error: "Comments must be 1–1,000 characters." });
+  if (!db.prepare("SELECT 1 FROM posts WHERE id=?").get(postId)) return res.status(404).json({ error: "Post not found." });
+  const result = db.prepare("INSERT INTO comments(post_id,user_id,body) VALUES(?,?,?)").run(postId, req.user.id, body);
+  const comment = db.prepare(`SELECT comments.id, comments.body, comments.created_at AS createdAt,
+    users.handle, users.display_name AS displayName
+    FROM comments JOIN users ON users.id=comments.user_id WHERE comments.id=?`).get(result.lastInsertRowid);
+  res.status(201).json({ comment });
 });
 
 app.post("/api/reports", requireAuth, writeLimiter, (req, res) => {
