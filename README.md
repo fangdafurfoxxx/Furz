@@ -40,7 +40,7 @@ Do not deploy until the database ID has been replaced and the migrations have be
 
 - Profile editing, friend requests, and friend-only direct messages are connected to the browser UI; realtime delivery, blocking/muting, attachments, and read receipts remain future work.
 - Email verification, password recovery, account deletion/export, MFA, and a formal CSRF token flow are not implemented.
-- Per-IP/account rate limiting needs a Cloudflare-compatible shared implementation; the old Express in-memory limiter does not apply to Workers.
+- D1-backed per-IP rate limits protect sign-in, posts, reports, comments, and direct messages. Account-specific abuse scoring and automated spam detection remain future work.
 - A moderator queue is available only to handles explicitly listed in the Worker `MODERATOR_HANDLES` environment variable. This is basic triage tooling, not a staffed moderation operation or a substitute for safety policies.
 - Groups, stories, image/video uploads, live streaming, voice chat, and music sharing are not implemented.
 - Media storage, moderation tooling, privacy controls, abuse prevention, backup/restore, security review, and load testing remain before public launch.
