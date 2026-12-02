@@ -126,6 +126,7 @@ async function api(request, env) {
     const user=await currentUser(request,db);
     const scope=clean(url.searchParams.get("scope")).toLowerCase();
     if(scope && scope!=="following") return error("Unknown feed scope.");
+    if(scope==="following" && !user) return error("Sign in to view your following timeline.",401);
     const feedSql=`SELECT p.id,p.body,p.media_key AS mediaKey,m.mime_type AS mediaType,p.created_at AS createdAt,u.handle,u.display_name AS displayName,
       (SELECT COUNT(*) FROM post_likes l WHERE l.post_id=p.id) AS likeCount,
       (SELECT COUNT(*) FROM comments c WHERE c.post_id=p.id) AS commentCount,
@@ -357,7 +358,7 @@ async function api(request, env) {
     ]);
     return json({following:following.results,followers:followers.results});
   }
-  match=path.match(/^\\/api\\/users\\/([a-z0-9_]{3,24})\\/follow$/);
+  match=path.match(/^\/api\/users\/([a-z0-9_]{3,24})\/follow$/);
   if(match && (method==="POST" || method==="DELETE")) {
     const user=await requireUser(request,db); if(!user) return error("Sign in to manage follows.",401);
     if(!(await rateLimit(request,db,"follows",30))) return error("Too many follow changes. Please wait a minute.",429);
