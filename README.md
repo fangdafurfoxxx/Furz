@@ -1,6 +1,6 @@
 # Fuzzd 🐾
 
-A customizable furry-community social app with a dark, responsive interface, custom themes, community posts, and a Cloudflare Workers + D1 backend migration in progress.
+A customizable furry-community social app with a dark, responsive interface, custom themes, community posts, and a Cloudflare Workers + D1 backend.
 
 ## Free-tier hosting target
 
@@ -31,14 +31,14 @@ Do not deploy until the database ID has been replaced and the migrations have be
 
 - Static front end is packaged from `public/`; it includes the Fuzzd logo artwork.
 - D1 migration defines users, sessions, posts, likes, comments, reports, profiles, friend requests, and direct messages.
-- Worker API includes registration/login/logout, session lookup, feed, post creation, likes, comments, reporting, public profiles, and profile editing.
+- Worker API includes registration/login/logout, session lookup, feed, post creation, likes, comments, reporting, public profiles, profile editing, friend requests, and friend-only direct messages.
 - Passwords for new Worker accounts use PBKDF2-SHA-256 via the Web Crypto API; session tokens are random and only their SHA-256 hashes are stored.
 - Browser theme preferences remain local to the device.
 - The legacy Express/SQLite server remains in the repository for reference while the Worker migration is completed; it is no longer the Cloudflare entry point.
 
 ## Not finished / do not treat as production-ready
 
-- Friend request and direct-message API routes still need to be ported to the Worker, then connected to their browser screens.
+- Profile editing, friend requests, and direct-message APIs exist, but their browser screens are not yet connected.
 - Email verification, password recovery, account deletion/export, MFA, and a formal CSRF token flow are not implemented.
 - Per-IP/account rate limiting needs a Cloudflare-compatible shared implementation; the old Express in-memory limiter does not apply to Workers.
 - Reports are stored but there is no moderator dashboard, triage tooling, or staffed moderation operation.
@@ -52,4 +52,4 @@ Do not deploy until the database ID has been replaced and the migrations have be
 npm test
 ```
 
-The legacy Node test suite covers the existing Express prototype. Worker-specific tests and D1 integration tests still need to be added before deployment.
+The legacy Node test suite covers the existing Express prototype. Worker tests cover health checks, D1 availability reporting, same-origin enforcement, JSON content types, Worker syntax, and migration schema creation. Full D1 integration tests against Wrangler local D1 are still required before deployment.
