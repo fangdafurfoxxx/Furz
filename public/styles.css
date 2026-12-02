@@ -2,3 +2,5 @@
 dialog label{display:block;color:var(--muted);font-size:13px;margin:10px 0 5px}dialog input{width:100%;margin-bottom:8px}dialog [hidden]{display:none!important}#account{white-space:nowrap}.comments{border-top:1px solid var(--line);margin-top:12px;padding-top:10px}.comments[hidden]{display:none}.comment-list p{margin:7px 0;color:var(--text);overflow-wrap:anywhere}.comment-list b{color:var(--accent)}.comment-form{display:flex;gap:8px;margin:10px 0}.comment-form input{flex:1;min-width:0}.comment-form button{white-space:nowrap}
 
 #moderationNav[hidden]{display:none}
+
+.stories button.story{background:none;border:0;padding:0;cursor:pointer;font:inherit}
