@@ -314,7 +314,7 @@ test("D1 integration: one-way follows and following-only timeline work", async (
   const self=await workerRequest(env,"/api/users/foxfriend/follow",{method:"POST",cookie:fox.cookie,body:{}});
   assert.equal(self.status,400);
 
-  const follow=await workerRequest(env,"/api/users/wolfpal/follow",{method:"POST",cookie:fox.cookie});
+  const follow=await workerRequest(env,"/api/users/wolfpal/follow",{method:"POST",cookie:fox.cookie,body:{}});
   assert.equal(follow.status,200,await follow.clone().text());
   assert.deepEqual(await follow.json(),{following:true,handle:"wolfpal"});
   const duplicate=await workerRequest(env,"/api/users/wolfpal/follow",{method:"POST",cookie:fox.cookie});
