@@ -311,7 +311,7 @@ test("D1 integration: one-way follows and following-only timeline work", async (
   const wolf=await register("wolfpal");
   const cat=await register("catfriend");
 
-  const self=await workerRequest(env,"/api/users/foxfriend/follow",{method:"POST",cookie:fox.cookie});
+  const self=await workerRequest(env,"/api/users/foxfriend/follow",{method:"POST",cookie:fox.cookie,body:{}});
   assert.equal(self.status,400);
 
   const follow=await workerRequest(env,"/api/users/wolfpal/follow",{method:"POST",cookie:fox.cookie});
@@ -337,7 +337,7 @@ test("D1 integration: one-way follows and following-only timeline work", async (
   assert.equal(lists.status,200);
   assert.equal((await lists.json()).following[0].handle,"wolfpal");
 
-  const unfollow=await workerRequest(env,"/api/users/wolfpal/follow",{method:"DELETE",cookie:fox.cookie});
+  const unfollow=await workerRequest(env,"/api/users/wolfpal/follow",{method:"DELETE",cookie:fox.cookie,body:{}});
   assert.deepEqual(await unfollow.json(),{following:false,handle:"wolfpal"});
   const emptyTimeline=await workerRequest(env,"/api/posts?scope=following",{cookie:fox.cookie});
   assert.equal((await emptyTimeline.json()).posts.length,0);
