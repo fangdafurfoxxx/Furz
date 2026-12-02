@@ -154,7 +154,58 @@ async function api(request, env) {
     return json({comment},201);
   }
 
-  if(method==="GET" && path==="/api/mod/me") {
+
+  if(method==="GET" && path==="/api/groups") {
+    const viewer=await currentUser(request,db);
+    const groups=await db.prepare(`SELECT g.id,g.name,g.slug,g.description,g.created_at AS createdAt,u.handle AS ownerHandle,
+      (SELECT COUNT(*) FROM group_members gm WHERE gm.group_id=g.id) AS memberCount,
+      CASE WHEN ? IS NULL THEN 0 ELSE EXISTS(SELECT 1 FROM group_members gm WHERE gm.group_id=g.id AND gm.user_id=?) END AS isMember
+      FROM groups g JOIN users u ON u.id=g.created_by ORDER BY memberCount DESC,g.id DESC LIMIT 100`).bind(viewer?.id??null,viewer?.id??null).all();
+    return json({groups:groups.results});
+  }
+  if(method==="POST" && path==="/api/groups" && !(await rateLimit(request,db,"groups-create",5))) return error("Too many community creations. Try again in a minute.",429);
+  if(method==="POST" && path==="/api/groups") {
+    const user=await requireUser(request,db); if(!user) return error("Sign in to create a community.",401);
+    const name=clean(data.name),description=clean(data.description);
+    if(name.length<3||name.length>50) return error("Community names must be 3–50 characters.");
+    if(description.length>300) return error("Community descriptions must be 300 characters or fewer.");
+    const slug=name.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,40)+"-"+randomToken().slice(0,5).toLowerCase();
+    const result=await db.prepare("INSERT INTO groups(name,slug,description,created_by) VALUES(?,?,?,?)").bind(name,slug,description,user.id).run();
+    const groupId=Number(result.meta.last_row_id);
+    await db.prepare("INSERT INTO group_members(group_id,user_id,role) VALUES(?,?,'owner')").bind(groupId,user.id).run();
+    return json({group:{id:groupId,name,slug,description,memberCount:1,isMember:true}},201);
+  }
+  match=path.match(/^\\/api\\/groups\\/(\\d+)$/);
+  if(match && method==="GET") {
+    const viewer=await currentUser(request,db), id=Number(match[1]);
+    const group=await db.prepare(`SELECT g.id,g.name,g.slug,g.description,g.created_at AS createdAt,u.handle AS ownerHandle,
+      (SELECT COUNT(*) FROM group_members gm WHERE gm.group_id=g.id) AS memberCount,
+      CASE WHEN ? IS NULL THEN 0 ELSE EXISTS(SELECT 1 FROM group_members gm WHERE gm.group_id=g.id AND gm.user_id=?) END AS isMember
+      FROM groups g JOIN users u ON u.id=g.created_by WHERE g.id=?`).bind(viewer?.id??null,viewer?.id??null,id).first();
+    if(!group) return error("Community not found.",404);
+    const posts=await db.prepare("SELECT p.id,p.body,p.created_at AS createdAt,u.handle,u.display_name AS displayName FROM group_posts p JOIN users u ON u.id=p.user_id WHERE p.group_id=? ORDER BY p.id DESC LIMIT 50").bind(id).all();
+    return json({group,posts:posts.results});
+  }
+  match=path.match(/^\\/api\\/groups\\/(\\d+)\\/join$/);
+  if(match && method==="POST") {
+    const user=await requireUser(request,db); if(!user) return error("Sign in to join a community.",401);
+    const id=Number(match[1]), group=await db.prepare("SELECT id FROM groups WHERE id=?").bind(id).first();
+    if(!group) return error("Community not found.",404);
+    await db.prepare("INSERT OR IGNORE INTO group_members(group_id,user_id,role) VALUES(?,?,'member')").bind(id,user.id).run();
+    return json({joined:true});
+  }
+  match=path.match(/^\\/api\\/groups\\/(\\d+)\\/posts$/);
+  if(match && method==="POST") {
+    if(!(await rateLimit(request,db,"group-posts",20))) return error("Too many community posts. Please wait a minute.",429);
+    const user=await requireUser(request,db); if(!user) return error("Sign in to post in a community.",401);
+    const id=Number(match[1]), member=await db.prepare("SELECT 1 FROM group_members WHERE group_id=? AND user_id=?").bind(id,user.id).first();
+    if(!member) return error("Join this community before posting.",403);
+    const text=clean(data.body); if(!text||text.length>2000) return error("Community posts must be 1–2,000 characters.");
+    const result=await db.prepare("INSERT INTO group_posts(group_id,user_id,body) VALUES(?,?,?)").bind(id,user.id,text).run();
+    const post=await db.prepare("SELECT id,body,created_at AS createdAt FROM group_posts WHERE id=?").bind(result.meta.last_row_id).first();
+    return json({post:{...post,handle:user.handle,displayName:user.display_name}},201);
+  }
+\n  if(method==="GET" && path==="/api/mod/me") {
     const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
     const allowed=(env.MODERATOR_HANDLES||"").split(",").map(x=>x.trim().toLowerCase()).filter(Boolean);
     return json({isModerator:allowed.includes(user.handle.toLowerCase())});
