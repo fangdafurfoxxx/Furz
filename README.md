@@ -52,7 +52,7 @@ Do not deploy until the database ID has been replaced and the migrations have be
 npm test
 ```
 
-The legacy Node test suite covers the existing Express prototype. Worker tests cover health checks, D1 availability reporting, same-origin enforcement, JSON content types, Worker syntax, and migration schema creation. Full D1 integration tests against Wrangler local D1 are still required before deployment.
+The test suite covers the legacy Express prototype, Worker health and request security, moderator authorization boundaries, D1-backed rate limiting, browser syntax, and both D1 migrations. Full integration tests against Wrangler local D1 are still required before deployment.
 
  
 ## Moderator setup
