@@ -38,7 +38,7 @@ Do not deploy until the database ID has been replaced and the migrations have be
 
 ## Not finished / do not treat as production-ready
 
-- Profile editing, friend requests, and direct-message APIs exist, but their browser screens are not yet connected.
+- Profile editing, friend requests, and friend-only direct messages are connected to the browser UI; realtime delivery, blocking/muting, attachments, and read receipts remain future work.
 - Email verification, password recovery, account deletion/export, MFA, and a formal CSRF token flow are not implemented.
 - Per-IP/account rate limiting needs a Cloudflare-compatible shared implementation; the old Express in-memory limiter does not apply to Workers.
 - Reports are stored but there is no moderator dashboard, triage tooling, or staffed moderation operation.
