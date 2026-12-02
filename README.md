@@ -30,7 +30,7 @@ Do not deploy until the database ID has been replaced and the migrations have be
 ## Current implementation
 
 - Static front end is packaged from `public/`; it includes the Fuzzd logo artwork.
-- D1 migration defines users, sessions, posts, likes, comments, reports, profiles, friend requests, and direct messages.
+- D1 migrations define users, sessions, posts, likes, comments, reports, profiles, friend requests, direct messages, and shared API rate-limit windows.
 - Worker API includes registration/login/logout, session lookup, feed, post creation, likes, comments, reporting, public profiles, profile editing, friend requests, and friend-only direct messages.
 - Passwords for new Worker accounts use PBKDF2-SHA-256 via the Web Crypto API; session tokens are random and only their SHA-256 hashes are stored.
 - Browser theme preferences remain local to the device.
