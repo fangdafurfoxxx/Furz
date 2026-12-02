@@ -75,10 +75,16 @@ async function api(request, env) {
   const unsafe=["POST","PUT","PATCH","DELETE"].includes(method);
   const origin=request.headers.get("origin");
   if(unsafe && origin!==url.origin) return error("Request origin not allowed.",403);
-  let data={};
+  let data={},form=null;
   if(unsafe) {
-    if(!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) return error("Content-Type must be application/json.",415);
-    try { data=await body(request); } catch { return error("Invalid or oversized JSON request body."); }
+    const contentType=request.headers.get("content-type")?.toLowerCase()||"";
+    if(path==="/api/media") {
+      if(!contentType.startsWith("multipart/form-data")) return error("Content-Type must be multipart/form-data.",415);
+      try { form=await request.formData(); } catch { return error("Invalid media upload."); }
+    } else {
+      if(!contentType.startsWith("application/json")) return error("Content-Type must be application/json.",415);
+      try { data=await body(request); } catch { return error("Invalid or oversized JSON request body."); }
+    }
   }
 
   if((method==="POST" && (path==="/api/auth/register" || path==="/api/auth/login")) && !(await rateLimit(request,db,"auth",8))) return error("Too many sign-in attempts. Try again in a minute.",429);
@@ -115,19 +121,20 @@ async function api(request, env) {
   }
   if(method==="GET" && path==="/api/posts") {
     const user=await currentUser(request,db);
-    const posts=await db.prepare(`SELECT p.id,p.body,p.created_at AS createdAt,u.handle,u.display_name AS displayName,
+    const posts=await db.prepare(`SELECT p.id,p.body,p.media_key AS mediaKey,m.mime_type AS mediaType,p.created_at AS createdAt,u.handle,u.display_name AS displayName,
       (SELECT COUNT(*) FROM post_likes l WHERE l.post_id=p.id) AS likeCount,
       (SELECT COUNT(*) FROM comments c WHERE c.post_id=p.id) AS commentCount,
       CASE WHEN ? IS NULL THEN 0 ELSE EXISTS(SELECT 1 FROM post_likes l WHERE l.post_id=p.id AND l.user_id=?) END AS likedByMe
-      FROM posts p JOIN users u ON u.id=p.user_id ORDER BY p.id DESC LIMIT 50`).bind(user?.id??null,user?.id??null).all();
+      FROM posts p JOIN users u ON u.id=p.user_id LEFT JOIN media m ON m.object_key=p.media_key ORDER BY p.id DESC LIMIT 50`).bind(user?.id??null,user?.id??null).all();
     return json({posts:posts.results});
   }
   if(method==="POST" && path==="/api/posts" && !(await rateLimit(request,db,"posts",10))) return error("Too many posts. Please wait a minute.",429);
   if(method==="POST" && path==="/api/posts") {
     const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
-    const text=clean(data.body); if(!text||text.length>2000) return error("Posts must be 1–2,000 characters.");
-    const result=await db.prepare("INSERT INTO posts(user_id,body) VALUES(?,?)").bind(user.id,text).run();
-    const post=await db.prepare("SELECT id,body,created_at AS createdAt FROM posts WHERE id=?").bind(result.meta.last_row_id).first();
+    const text=clean(data.body),mediaKey=clean(data.mediaKey); if(text.length>2000||(!text&&!mediaKey)) return error("Add text or media to your post.");
+    if(mediaKey){const media=await db.prepare("SELECT object_key FROM media WHERE object_key=? AND owner_id=?").bind(mediaKey,user.id).first();if(!media)return error("That upload is not available to your account.",403);}
+    const result=await db.prepare("INSERT INTO posts(user_id,body,media_key) VALUES(?,?,?)").bind(user.id,text,mediaKey||null).run();
+    const post=await db.prepare("SELECT p.id,p.body,p.media_key AS mediaKey,m.mime_type AS mediaType,p.created_at AS createdAt FROM posts p LEFT JOIN media m ON m.object_key=p.media_key WHERE p.id=?").bind(result.meta.last_row_id).first();
     return json({post:{...post,handle:user.handle,displayName:user.display_name}},201);
   }
   let match=path.match(/^\/api\/posts\/(\d+)\/likes$/);
@@ -206,6 +213,60 @@ async function api(request, env) {
     return json({post:{...post,handle:user.handle,displayName:user.display_name}},201);
   }
 
+
+
+  if(method==="POST" && path==="/api/media" && !(await rateLimit(request,db,"media-upload",10))) return error("Too many uploads. Try again in a minute.",429);
+  if(method==="POST" && path==="/api/media") {
+    const user=await requireUser(request,db); if(!user) return error("Sign in to upload media.",401);
+    if(!env.MEDIA) return error("Media storage is not configured yet.",503);
+    const file=form?.get("file");
+    if(!file || typeof file.arrayBuffer!=="function") return error("Choose an image or video to upload.");
+    const mime=String(file.type||"").toLowerCase();
+    const extensions={"image/jpeg":"jpg","image/png":"png","image/webp":"webp","image/gif":"gif","video/mp4":"mp4","video/webm":"webm"};
+    if(!extensions[mime]) return error("Use a JPG, PNG, WebP, GIF, MP4, or WebM file.");
+    const maxSize=mime.startsWith("video/")?25*1024*1024:10*1024*1024;
+    if(!file.size||file.size>maxSize) return error(mime.startsWith("video/")?"Videos must be 25 MB or smaller.":"Images must be 10 MB or smaller.",413);
+    const bytes=new Uint8Array(await file.arrayBuffer());
+    const starts=(values)=>values.every((v,i)=>bytes[i]===v);
+    const valid=mime==="image/jpeg"?starts([0xff,0xd8,0xff]):
+      mime==="image/png"?starts([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]):
+      mime==="image/gif"?(starts([0x47,0x49,0x46,0x38,0x37,0x61])||starts([0x47,0x49,0x46,0x38,0x39,0x61])):
+      mime==="image/webp"?starts([0x52,0x49,0x46,0x46])&&String.fromCharCode(...bytes.slice(8,12))==="WEBP":
+      mime==="video/mp4"?String.fromCharCode(...bytes.slice(4,8))==="ftyp":
+      starts([0x1a,0x45,0xdf,0xa3]);
+    if(!valid) return error("The file contents do not match the selected media type.");
+    const month=new Date().toISOString().slice(0,7);
+    const operation=await db.prepare("INSERT INTO media_operations(month,uploads) VALUES(?,1) ON CONFLICT(month) DO UPDATE SET uploads=uploads+1 WHERE uploads<800000 RETURNING uploads").bind(month).first();
+    if(!operation) return error("Monthly free upload capacity has been reached. Try again next month.",429);
+    const reserved=await db.prepare("UPDATE media_storage SET bytes=bytes+? WHERE id=1 AND bytes+?<=5368709120 RETURNING bytes").bind(file.size,file.size).first();
+    if(!reserved){await db.prepare("UPDATE media_operations SET uploads=uploads-1 WHERE month=?").bind(month).run();return error("Fuzzd has reached its free media storage allowance.",413);}
+    const key="uploads/"+user.id+"/"+randomToken().slice(0,24)+"."+extensions[mime];
+    try {
+      await env.MEDIA.put(key,bytes,{httpMetadata:{contentType:mime,cacheControl:"public, max-age=31536000, immutable"}});
+      await db.prepare("INSERT INTO media(object_key,owner_id,mime_type,size_bytes) VALUES(?,?,?,?)").bind(key,user.id,mime,file.size).run();
+    } catch(cause) {
+      await env.MEDIA.delete(key).catch(()=>{});
+      await db.prepare("UPDATE media_storage SET bytes=MAX(0,bytes-?) WHERE id=1").bind(file.size).run();
+      await db.prepare("UPDATE media_operations SET uploads=MAX(0,uploads-1) WHERE month=?").bind(month).run();
+      throw cause;
+    }
+    return json({mediaKey:key,mediaType:mime,size:file.size,url:"/api/media/"+key},201);
+  }
+  match=path.match(/^\/api\/media\/(uploads\/\d+\/[A-Za-z0-9_-]+\.(?:jpg|png|webp|gif|mp4|webm))$/);
+  if(match && method==="GET") {
+    if(!env.MEDIA) return error("Media storage is not configured.",503);
+    const key=match[1],meta=await db.prepare("SELECT mime_type AS mimeType,size_bytes AS sizeBytes FROM media WHERE object_key=?").bind(key).first();
+    if(!meta) return error("Media not found.",404);
+    const object=await env.MEDIA.get(key);
+    if(!object) return error("Media not found.",404);
+    return new Response(object.body,{headers:{
+      "content-type":meta.mimeType,
+      "content-length":String(meta.sizeBytes),
+      "cache-control":"public, max-age=31536000, immutable",
+      "x-content-type-options":"nosniff",
+      "content-security-policy":"default-src 'none'; sandbox"
+    }});
+  }
 
   if(method==="GET" && path==="/api/stories") {
     const now=Math.floor(Date.now()/1000);
