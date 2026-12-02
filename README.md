@@ -30,8 +30,8 @@ Do not deploy until the database ID has been replaced and the migrations have be
 ## Current implementation
 
 - Static front end is packaged from `public/`; it includes the Fuzzd logo artwork.
-- D1 migrations define users, sessions, posts, likes, comments, reports, profiles, friend requests, direct messages, shared API rate-limit windows, community membership/posts, and 24-hour text stories.
-- Worker API includes registration/login/logout, session lookup, feed, post creation, likes, comments, reporting, public profiles, profile editing, friend requests, and friend-only direct messages.
+- D1 migrations define users, sessions, posts, likes, comments, reports, profiles, friend requests, direct messages, shared API rate-limit windows, community membership/posts, 24-hour text stories, and one-time password reset tokens.
+- Worker API includes registration/login/logout, session lookup, email-based password reset, feed, post creation, likes, comments, reporting, public profiles, profile editing, friend requests, and friend-only direct messages.
 - Passwords for new Worker accounts use PBKDF2-SHA-256 via the Web Crypto API; session tokens are random and only their SHA-256 hashes are stored.
 - Browser theme preferences remain local to the device.
 - The legacy Express/SQLite server remains in the repository for reference while the Worker migration is completed; it is no longer the Cloudflare entry point.
@@ -39,7 +39,7 @@ Do not deploy until the database ID has been replaced and the migrations have be
 ## Not finished / do not treat as production-ready
 
 - Profile editing, friend requests, and friend-only direct messages are connected to the browser UI; realtime delivery, blocking/muting, attachments, and read receipts remain future work.
-- Email verification, password recovery, account deletion/export, MFA, and a formal CSRF token flow are not implemented.
+- Email verification, account deletion/export, MFA, and a formal CSRF token flow are not implemented. Password recovery requires the email-provider configuration below.
 - D1-backed per-IP rate limits protect sign-in, posts, reports, comments, and direct messages. Account-specific abuse scoring and automated spam detection remain future work.
 - A moderator queue is available only to handles explicitly listed in the Worker `MODERATOR_HANDLES` environment variable. This is basic triage tooling, not a staffed moderation operation or a substitute for safety policies.
 - Communities now support creation, joining, member counts, and member-only group posts. Text stories expire after 24 hours. Post attachments support image/video uploads through R2. Live streaming, voice chat, and music sharing are not implemented.
@@ -62,3 +62,4 @@ Set the Cloudflare Worker environment variable `MODERATOR_HANDLES` to a comma-se
 
 ### Media storage setup
 Create the R2 bucket before deploying: `npx wrangler r2 bucket create fuzzd-media`. The Worker uses the `MEDIA` R2 binding. Uploads accept JPG, PNG, WebP, GIF, MP4, and WebM; images are limited to 10 MB and videos to 25 MB. Fuzzd caps its own stored media at 5 GiB, uploads at 800,000 per month, and media reads at 50,000 per day to leave headroom under R2 standard free-tier allowances. Other apps on the same Cloudflare account share those allowances, and usage above the free tier can be billed.
+\n\n### Password recovery email setup\n\nPassword reset links are single-use, expire after one hour, and are stored as token hashes. Configure these Cloudflare Worker secrets/variables before enabling recovery:\n\n- `RESEND_API_KEY` — Resend API key (secret).\n- `FUZZD_FROM_EMAIL` — verified sender address/domain in Resend.\n- `APP_URL` — the deployed Fuzzd origin, e.g. `https://your-worker.your-subdomain.workers.dev`.\n\nApply migration `0006_password_resets.sql` with `npm run db:migrate:remote`, then redeploy. Resend offers a limited free tier, but sender/domain verification and its current quotas apply. Without these settings the endpoint fails closed and does not pretend an email was sent. GitHub Pages preview only simulates the request; it cannot send mail or change a real password.\n
