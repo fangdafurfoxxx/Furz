@@ -156,7 +156,7 @@ async function api(request, env) {
     const rows=status==="all"?await db.prepare(query).all():await db.prepare(query).bind(status).all();
     return json({reports:rows.results});
   }
-  match=path.match(/^\\/api\\/mod\\/reports\\/(\\d+)$/);
+  match=path.match(/^\/api\/mod\/reports\/(\d+)$/);
   if(match && method==="PATCH") {
     const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
     const allowed=(env.MODERATOR_HANDLES||"").split(",").map(x=>x.trim().toLowerCase()).filter(Boolean);
