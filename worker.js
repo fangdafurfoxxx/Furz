@@ -206,6 +206,23 @@ async function api(request, env) {
     return json({post:{...post,handle:user.handle,displayName:user.display_name}},201);
   }
 
+
+  if(method==="GET" && path==="/api/stories") {
+    const now=Math.floor(Date.now()/1000);
+    const rows=await db.prepare("SELECT s.id,s.body,s.created_at AS createdAt,s.expires_at AS expiresAt,u.handle,u.display_name AS displayName FROM stories s JOIN users u ON u.id=s.user_id WHERE s.expires_at>? ORDER BY s.id DESC LIMIT 100").bind(now).all();
+    return json({stories:rows.results});
+  }
+  if(method==="POST" && path==="/api/stories" && !(await rateLimit(request,db,"stories",10))) return error("Too many stories. Try again in a minute.",429);
+  if(method==="POST" && path==="/api/stories") {
+    const user=await requireUser(request,db); if(!user) return error("Sign in to share a story.",401);
+    const body=clean(data.body);
+    if(!body||body.length>280) return error("Stories must be 1–280 characters.");
+    const now=Math.floor(Date.now()/1000),expiresAt=now+86400;
+    const result=await db.prepare("INSERT INTO stories(user_id,body,expires_at) VALUES(?,?,?)").bind(user.id,body,expiresAt).run();
+    const story=await db.prepare("SELECT s.id,s.body,s.created_at AS createdAt,s.expires_at AS expiresAt,u.handle,u.display_name AS displayName FROM stories s JOIN users u ON u.id=s.user_id WHERE s.id=?").bind(result.meta.last_row_id).first();
+    return json({story},201);
+  }
+
   if(method==="GET" && path==="/api/mod/me") {
     const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
     const allowed=(env.MODERATOR_HANDLES||"").split(",").map(x=>x.trim().toLowerCase()).filter(Boolean);
