@@ -6,12 +6,12 @@
   <meta name="theme-color" content="#111019">
   <meta name="description" content="Fuzzd — your corner of the internet. Find your pack and let your fursona shine.">
   <title>Fuzzd — Find your pack</title>
-  <link rel="icon" type="image/svg+xml" href="/assets/fuzzd-mark.svg">
-  <link rel="stylesheet" href="/styles.css">
+  <link rel="icon" type="image/svg+xml" href="assets/fuzzd-mark.svg">
+  <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <header class="top">
-    <a class="logo" href="/" aria-label="Fuzzd home"><img class="logo-mark" src="/assets/fuzzd-mark.svg" alt=""><span>fuzzd.</span></a>
+    <a class="logo" href="/" aria-label="Fuzzd home"><img class="logo-mark" src="/assets/fuzzd-mark.svg" alt=""><span>fuzzd.</span></a><span class="preview-pill">Interactive preview · saved on this device</span>
     <input id="search" placeholder="Search your pack…" aria-label="Search">
     <button class="plain" id="account" type="button">Sign in</button>
     <button class="primary" id="newPost" type="button">＋ Create</button>
@@ -42,6 +42,6 @@
   <dialog id="dialog"><form id="postForm"><h2>Create a post</h2><textarea id="caption" maxlength="1800" placeholder="What's happening in your world?"></textarea><input id="art" maxlength="180" placeholder="Optional artwork title"><label class="file-label" for="mediaFile">Attach image or video</label><input id="mediaFile" type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm"><div class="actions"><button class="plain" type="button" data-action="close-post">Cancel</button><button class="primary" id="share" type="submit">Share</button></div></form></dialog>
   <dialog id="authDialog"><form id="authForm"><h2 id="authTitle">Welcome to Fuzzd</h2><p class="muted" id="authDescription">Sign in to find your pack.</p><div id="loginField"><label for="authLogin">Handle or email</label><input id="authLogin" autocomplete="username" maxlength="254" required></div><div id="registerFields" hidden><label for="authHandle">Choose a handle</label><input id="authHandle" autocomplete="nickname" maxlength="24"><label for="authEmail">Email</label><input id="authEmail" type="email" autocomplete="email" maxlength="254"><label for="authDisplayName">Display name</label><input id="authDisplayName" maxlength="40" autocomplete="name"></div><label for="authPassword">Password</label><input id="authPassword" type="password" autocomplete="current-password" minlength="12" maxlength="128" required><p class="muted" id="passwordHint">Use your Fuzzd password.</p><div class="actions"><button class="plain" type="button" data-action="close-auth">Cancel</button><button class="plain" type="button" id="switchAuth">Create account</button><button class="primary" type="submit" id="authSubmit">Sign in</button></div></form></dialog>
   <div id="toast" role="status" aria-live="polite"></div>
-  <script src="/app.js" defer></script>
+  <script src="app.js" defer></script>
 </body>
 </html>

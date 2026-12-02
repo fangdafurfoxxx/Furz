@@ -6,3 +6,5 @@ dialog label{display:block;color:var(--muted);font-size:13px;margin:10px 0 5px}d
 .stories button.story{background:none;border:0;padding:0;cursor:pointer;font:inherit}
 
 .file-label{display:block;color:var(--muted);font-size:13px;margin-top:10px}.post-media{display:block;width:100%;max-height:560px;object-fit:contain;background:#09080d;border-radius:14px;margin:12px 0}
+
+.preview-pill{font-size:11px;color:var(--accent2);border:1px solid var(--line);background:var(--panel);padding:6px 10px;border-radius:99px;white-space:nowrap}@media(max-width:680px){.preview-pill{display:none}}
