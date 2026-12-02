@@ -124,11 +124,19 @@ async function api(request, env) {
   }
   if(method==="GET" && path==="/api/posts") {
     const user=await currentUser(request,db);
-    const posts=await db.prepare(`SELECT p.id,p.body,p.media_key AS mediaKey,m.mime_type AS mediaType,p.created_at AS createdAt,u.handle,u.display_name AS displayName,
+    const scope=clean(url.searchParams.get("scope")).toLowerCase();
+    if(scope && scope!=="following") return error("Unknown feed scope.");
+    const feedSql=`SELECT p.id,p.body,p.media_key AS mediaKey,m.mime_type AS mediaType,p.created_at AS createdAt,u.handle,u.display_name AS displayName,
       (SELECT COUNT(*) FROM post_likes l WHERE l.post_id=p.id) AS likeCount,
       (SELECT COUNT(*) FROM comments c WHERE c.post_id=p.id) AS commentCount,
       CASE WHEN ? IS NULL THEN 0 ELSE EXISTS(SELECT 1 FROM post_likes l WHERE l.post_id=p.id AND l.user_id=?) END AS likedByMe
-      FROM posts p JOIN users u ON u.id=p.user_id LEFT JOIN media m ON m.object_key=p.media_key ORDER BY p.id DESC LIMIT 50`).bind(user?.id??null,user?.id??null).all();
+      FROM posts p JOIN users u ON u.id=p.user_id LEFT JOIN media m ON m.object_key=p.media_key
+      ${scope==="following" ? "WHERE p.user_id=? OR EXISTS(SELECT 1 FROM follows f WHERE f.follower_id=? AND f.followed_id=p.user_id)" : ""}
+      ORDER BY p.id DESC LIMIT 50`;
+    const statement=db.prepare(feedSql);
+    const posts=scope==="following"
+      ? await statement.bind(user?.id??-1,user?.id??-1,user.id,user.id).all()
+      : await statement.bind(user?.id??null,user?.id??null).all();
     return json({posts:posts.results});
   }
   if(method==="POST" && path==="/api/posts" && !(await rateLimit(request,db,"posts",10))) return error("Too many posts. Please wait a minute.",429);
@@ -341,6 +349,29 @@ async function api(request, env) {
     ]);
     return json({friends:friends.results,incoming:incoming.results,outgoing:outgoing.results});
   }
+  if(method==="GET" && path==="/api/follows") {
+    const user=await requireUser(request,db); if(!user) return error("Sign in to view your follow list.",401);
+    const [following,followers]=await Promise.all([
+      db.prepare("SELECT u.handle,u.display_name AS displayName,f.created_at AS followedAt FROM follows f JOIN users u ON u.id=f.followed_id WHERE f.follower_id=? ORDER BY f.created_at DESC LIMIT 200").bind(user.id).all(),
+      db.prepare("SELECT u.handle,u.display_name AS displayName,f.created_at AS followedAt FROM follows f JOIN users u ON u.id=f.follower_id WHERE f.followed_id=? ORDER BY f.created_at DESC LIMIT 200").bind(user.id).all()
+    ]);
+    return json({following:following.results,followers:followers.results});
+  }
+  match=path.match(/^\\/api\\/users\\/([a-z0-9_]{3,24})\\/follow$/);
+  if(match && (method==="POST" || method==="DELETE")) {
+    const user=await requireUser(request,db); if(!user) return error("Sign in to manage follows.",401);
+    if(!(await rateLimit(request,db,"follows",30))) return error("Too many follow changes. Please wait a minute.",429);
+    const target=await db.prepare("SELECT id,handle FROM users WHERE handle=?").bind(match[1].toLowerCase()).first();
+    if(!target) return error("Account not found.",404);
+    if(target.id===user.id) return error("You cannot follow yourself.");
+    if(method==="POST") {
+      await db.prepare("INSERT OR IGNORE INTO follows(follower_id,followed_id) VALUES(?,?)").bind(user.id,target.id).run();
+      return json({following:true,handle:target.handle});
+    }
+    await db.prepare("DELETE FROM follows WHERE follower_id=? AND followed_id=?").bind(user.id,target.id).run();
+    return json({following:false,handle:target.handle});
+  }
+
   if(method==="PUT" && path==="/api/profile") {
     const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
     const p={bio:clean(data.bio),species:clean(data.species),pronouns:clean(data.pronouns),location:clean(data.location),website:clean(data.website)};
@@ -356,8 +387,12 @@ async function api(request, env) {
     const viewer=await currentUser(request,db), target=await db.prepare("SELECT id,handle,display_name,created_at FROM users WHERE handle=?").bind(match[1].toLowerCase()).first();
     if(!target) return error("Account not found.",404);
     const profile=await db.prepare("SELECT bio,species,pronouns,location,website,updated_at AS updatedAt FROM profiles WHERE user_id=?").bind(target.id).first();
-    const friendship=viewer&&viewer.id!==target.id?await db.prepare("SELECT id,requester_id,recipient_id,status FROM friend_requests WHERE (requester_id=? AND recipient_id=?) OR (requester_id=? AND recipient_id=?) ORDER BY id DESC LIMIT 1").bind(viewer.id,target.id,target.id,viewer.id).first():null;
-    return json({user:{id:target.id,handle:target.handle,displayName:target.display_name,createdAt:target.created_at,profile:profile||{bio:"",species:"",pronouns:"",location:"",website:"",updatedAt:null},friendship:friendship?{id:friendship.id,status:friendship.status,direction:friendship.requester_id===viewer.id?"outgoing":"incoming"}:null,isMe:Boolean(viewer&&viewer.id===target.id)}});
+    const [friendship,followState,counts]=await Promise.all([
+      viewer&&viewer.id!==target.id?db.prepare("SELECT id,requester_id,recipient_id,status FROM friend_requests WHERE (requester_id=? AND recipient_id=?) OR (requester_id=? AND recipient_id=?) ORDER BY id DESC LIMIT 1").bind(viewer.id,target.id,target.id,viewer.id).first():null,
+      viewer&&viewer.id!==target.id?db.prepare("SELECT 1 AS following FROM follows WHERE follower_id=? AND followed_id=?").bind(viewer.id,target.id).first():null,
+      db.prepare("SELECT (SELECT COUNT(*) FROM follows WHERE followed_id=?) AS followerCount,(SELECT COUNT(*) FROM follows WHERE follower_id=?) AS followingCount").bind(target.id,target.id).first()
+    ]);
+    return json({user:{id:target.id,handle:target.handle,displayName:target.display_name,createdAt:target.created_at,profile:profile||{bio:"",species:"",pronouns:"",location:"",website:"",updatedAt:null},friendship:friendship?{id:friendship.id,status:friendship.status,direction:friendship.requester_id===viewer.id?"outgoing":"incoming"}:null,following:Boolean(followState),followerCount:counts.followerCount,followingCount:counts.followingCount,isMe:Boolean(viewer&&viewer.id===target.id)}});
   }
 
   if(method==="POST" && path.startsWith("/api/friends/") && !path.includes("/requests/")) {
