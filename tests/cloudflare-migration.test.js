@@ -204,7 +204,7 @@ test("D1 integration: image upload is stored, attached to a post, and served saf
   form.set("file",new File([new Uint8Array([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0x00])],"art.png",{type:"image/png"}));
   const uploadRequest=new Request("https://fuzzd.example/api/media",{method:"POST",headers:{origin:"https://fuzzd.example",cookie,"cf-connecting-ip":"203.0.113.11"},body:form});
   const uploaded=await worker.fetch(uploadRequest,env);
-  assert.equal(uploaded.status,201,await uploaded.text());
+  assert.equal(uploaded.status,201);
   const media=await uploaded.json();
   assert.equal(media.mediaType,"image/png");
   const post=await workerRequest(env,"/api/posts",{method:"POST",cookie,body:{body:"Fresh art!",mediaKey:media.mediaKey}});
