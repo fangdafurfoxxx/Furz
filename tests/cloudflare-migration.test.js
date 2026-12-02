@@ -199,6 +199,17 @@ test("D1 integration: create a community, join it, and publish a group post", as
   assert.equal(group.memberCount,1);
   const list=await workerRequest(env,"/api/groups");
   assert.equal((await list.json()).groups.length,1);
+  const secondRegistration=await workerRequest(env,"/api/auth/register",{
+    method:"POST",body:{handle:"group_guest",email:"guest@example.test",displayName:"Group Guest",password:"correct-horse-battery"}
+  });
+  assert.equal(secondRegistration.status,201);
+  const guestCookie=secondRegistration.headers.get("set-cookie").split(";")[0];
+  const deniedPost=await workerRequest(env,"/api/groups/"+group.id+"/posts",{
+    method:"POST",cookie:guestCookie,body:{body:"Trying before joining"}
+  });
+  assert.equal(deniedPost.status,403);
+  const joined=await workerRequest(env,"/api/groups/"+group.id+"/join",{method:"POST",cookie:guestCookie,body:{}});
+  assert.equal(joined.status,200);
   const post=await workerRequest(env,"/api/groups/"+group.id+"/posts",{
     method:"POST",cookie:ownerCookie,body:{body:"Welcome to our new art den!"}
   });
