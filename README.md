@@ -41,7 +41,7 @@ Do not deploy until the database ID has been replaced and the migrations have be
 - Profile editing, friend requests, and friend-only direct messages are connected to the browser UI; realtime delivery, blocking/muting, attachments, and read receipts remain future work.
 - Email verification, password recovery, account deletion/export, MFA, and a formal CSRF token flow are not implemented.
 - Per-IP/account rate limiting needs a Cloudflare-compatible shared implementation; the old Express in-memory limiter does not apply to Workers.
-- Reports are stored but there is no moderator dashboard, triage tooling, or staffed moderation operation.
+- A moderator queue is available only to handles explicitly listed in the Worker `MODERATOR_HANDLES` environment variable. This is basic triage tooling, not a staffed moderation operation or a substitute for safety policies.
 - Groups, stories, image/video uploads, live streaming, voice chat, and music sharing are not implemented.
 - Media storage, moderation tooling, privacy controls, abuse prevention, backup/restore, security review, and load testing remain before public launch.
 - Existing local SQLite accounts/data are not automatically migrated into D1. A deliberate export/import process is required if existing test data needs preserving.
@@ -53,3 +53,8 @@ npm test
 ```
 
 The legacy Node test suite covers the existing Express prototype. Worker tests cover health checks, D1 availability reporting, same-origin enforcement, JSON content types, Worker syntax, and migration schema creation. Full D1 integration tests against Wrangler local D1 are still required before deployment.
+
+ 
+## Moderator setup
+ 
+Set the Cloudflare Worker environment variable `MODERATOR_HANDLES` to a comma-separated allow-list of existing Fuzzd handles (for example, `owner_handle,backup_mod`). Only those accounts can open the moderation queue or change report statuses. Do not expose this variable in browser code or commit real moderator handles to the repository. After changing it, redeploy the Worker.
