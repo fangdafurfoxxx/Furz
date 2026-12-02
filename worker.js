@@ -80,6 +80,9 @@ async function api(request, env) {
     const contentType=request.headers.get("content-type")?.toLowerCase()||"";
     if(path==="/api/media") {
       if(!contentType.startsWith("multipart/form-data")) return error("Content-Type must be multipart/form-data.",415);
+      if(!(await currentUser(request,db))) return error("Sign in to upload media.",401);
+      const contentLength=Number(request.headers.get("content-length")||0);
+      if(contentLength>26*1024*1024) return error("Uploads must be 25 MB or smaller.",413);
       try { form=await request.formData(); } catch { return error("Invalid media upload."); }
     } else {
       if(!contentType.startsWith("application/json")) return error("Content-Type must be application/json.",415);
@@ -257,6 +260,9 @@ async function api(request, env) {
     if(!env.MEDIA) return error("Media storage is not configured.",503);
     const key=match[1],meta=await db.prepare("SELECT mime_type AS mimeType,size_bytes AS sizeBytes FROM media WHERE object_key=?").bind(key).first();
     if(!meta) return error("Media not found.",404);
+    const day=new Date().toISOString().slice(0,10);
+    const readQuota=await db.prepare("INSERT INTO media_daily_reads(day,reads) VALUES(?,1) ON CONFLICT(day) DO UPDATE SET reads=reads+1 WHERE reads<50000 RETURNING reads").bind(day).first();
+    if(!readQuota) return error("Daily media viewing capacity has been reached. Try again tomorrow.",429);
     const object=await env.MEDIA.get(key);
     if(!object) return error("Media not found.",404);
     return new Response(object.body,{headers:{
