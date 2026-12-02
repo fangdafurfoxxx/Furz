@@ -30,7 +30,7 @@ Do not deploy until the database ID has been replaced and the migrations have be
 ## Current implementation
 
 - Static front end is packaged from `public/`; it includes the Fuzzd logo artwork.
-- D1 migrations define users, sessions, posts, likes, comments, reports, profiles, friend requests, direct messages, shared API rate-limit windows, and community membership/posts.
+- D1 migrations define users, sessions, posts, likes, comments, reports, profiles, friend requests, direct messages, shared API rate-limit windows, community membership/posts, and 24-hour text stories.
 - Worker API includes registration/login/logout, session lookup, feed, post creation, likes, comments, reporting, public profiles, profile editing, friend requests, and friend-only direct messages.
 - Passwords for new Worker accounts use PBKDF2-SHA-256 via the Web Crypto API; session tokens are random and only their SHA-256 hashes are stored.
 - Browser theme preferences remain local to the device.
@@ -42,7 +42,7 @@ Do not deploy until the database ID has been replaced and the migrations have be
 - Email verification, password recovery, account deletion/export, MFA, and a formal CSRF token flow are not implemented.
 - D1-backed per-IP rate limits protect sign-in, posts, reports, comments, and direct messages. Account-specific abuse scoring and automated spam detection remain future work.
 - A moderator queue is available only to handles explicitly listed in the Worker `MODERATOR_HANDLES` environment variable. This is basic triage tooling, not a staffed moderation operation or a substitute for safety policies.
-- Communities now support creation, joining, member counts, and member-only group posts. Stories, image/video uploads, live streaming, voice chat, and music sharing are not implemented.
+- Communities now support creation, joining, member counts, and member-only group posts. Text stories now expire after 24 hours. Image/video uploads, live streaming, voice chat, and music sharing are not implemented.
 - Media storage, moderation tooling, privacy controls, abuse prevention, backup/restore, security review, and load testing remain before public launch.
 - Existing local SQLite accounts/data are not automatically migrated into D1. A deliberate export/import process is required if existing test data needs preserving.
 
