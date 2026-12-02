@@ -30,8 +30,8 @@ Do not deploy until the database ID has been replaced and the migrations have be
 ## Current implementation
 
 - Static front end is packaged from `public/`; it includes the Fuzzd logo artwork.
-- D1 migrations define users, sessions, posts, likes, comments, reports, profiles, friend requests, direct messages, shared API rate-limit windows, community membership/posts, and 24-hour text stories.
-- Worker API includes registration/login/logout, session lookup, feed, post creation, likes, comments, reporting, public profiles, profile editing, friend requests, and friend-only direct messages.
+- D1 migrations define users, sessions, posts, likes, comments, reports, profiles, friend requests, direct messages, shared API rate-limit windows, community membership/posts, and 24-hour text stories. A separate one-way follow graph supports Mastodon-style following without changing Fuzzd’s existing mutual friend-request system.
+- Worker API includes registration/login/logout, session lookup, feed, post creation, likes, comments, reporting, public profiles, profile editing, friend requests, and friend-only direct messages. The feed also supports an authenticated `?scope=following` timeline, and account profiles expose follower/following counts.
 - Passwords for new Worker accounts use PBKDF2-SHA-256 via the Web Crypto API; session tokens are random and only their SHA-256 hashes are stored.
 - Browser theme preferences remain local to the device.
 - The legacy Express/SQLite server remains in the repository for reference while the Worker migration is completed; it is no longer the Cloudflare entry point.
@@ -62,3 +62,8 @@ Set the Cloudflare Worker environment variable `MODERATOR_HANDLES` to a comma-se
 
 ### Media storage setup
 Create the R2 bucket before deploying: `npx wrangler r2 bucket create fuzzd-media`. The Worker uses the `MEDIA` R2 binding. Uploads accept JPG, PNG, WebP, GIF, MP4, and WebM; images are limited to 10 MB and videos to 25 MB. Fuzzd caps its own stored media at 5 GiB, uploads at 800,000 per month, and media reads at 50,000 per day to leave headroom under R2 standard free-tier allowances. Other apps on the same Cloudflare account share those allowances, and usage above the free tier can be billed.
+
+
+## Mastodon-inspired social graph
+
+Fuzzd remains a Cloudflare-native application; it does not run the Mastodon Rails server. The data model now separates one-way follows from mutual friend requests. Signed-in users can follow or unfollow accounts with `POST` or `DELETE /api/users/:handle/follow`, inspect their lists at `GET /api/follows`, and request a home timeline at `GET /api/posts?scope=following`. Public profile responses include `following`, `followerCount`, and `followingCount`. The follow graph is a local feature today, not ActivityPub federation.

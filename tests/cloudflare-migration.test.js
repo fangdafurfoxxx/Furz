@@ -49,8 +49,11 @@ test("initial D1 migration creates the complete core schema", () => {
   db.exec(readFileSync("migrations/0001_initial.sql", "utf8"));
   db.exec(readFileSync("migrations/0002_rate_limits.sql", "utf8"));
   db.exec(readFileSync("migrations/0003_groups.sql", "utf8"));
+  db.exec(readFileSync("migrations/0004_stories.sql", "utf8"));
+  db.exec(readFileSync("migrations/0005_media.sql", "utf8"));
+  db.exec(readFileSync("migrations/0006_follow_graph.sql", "utf8"));
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name);
-  for (const name of ["users","sessions","posts","post_likes","comments","reports","profiles","friend_requests","direct_messages","api_rate_limits","groups","group_members","group_posts"]) {
+  for (const name of ["users","sessions","posts","post_likes","comments","reports","profiles","friend_requests","direct_messages","api_rate_limits","groups","group_members","group_posts","stories","media","follows"]) {
     assert.ok(tables.includes(name), "missing table: " + name);
   }
   db.close();
@@ -285,5 +288,58 @@ test("D1 integration: create a community, join it, and publish a group post", as
   const payload=await detail.json();
   assert.equal(payload.posts.length,1);
   assert.equal(payload.posts[0].body,"Welcome to our new art den!");
+  sqlite.close();
+});
+
+
+test("D1 integration: one-way follows and following-only timeline work", async () => {
+  const sqlite=new Database(":memory:");
+  sqlite.pragma("foreign_keys = ON");
+  for (const file of ["0001_initial.sql","0002_rate_limits.sql","0003_groups.sql","0004_stories.sql","0005_media.sql","0006_follow_graph.sql"]) {
+    sqlite.exec(readFileSync("migrations/"+file,"utf8"));
+  }
+  const env={DB:d1Adapter(sqlite)};
+  async function register(handle) {
+    const response=await workerRequest(env,"/api/auth/register",{
+      method:"POST",
+      body:{handle,email:handle+"@example.test",displayName:handle,password:"correct-horse-battery"}
+    });
+    assert.equal(response.status,201,await response.text());
+    return {cookie:response.headers.get("set-cookie").split(";")[0]};
+  }
+  const fox=await register("foxfriend");
+  const wolf=await register("wolfpal");
+  const cat=await register("catfriend");
+
+  const self=await workerRequest(env,"/api/users/foxfriend/follow",{method:"POST",cookie:fox.cookie,body:{}});
+  assert.equal(self.status,400);
+
+  const follow=await workerRequest(env,"/api/users/wolfpal/follow",{method:"POST",cookie:fox.cookie,body:{}});
+  assert.equal(follow.status,200,await follow.clone().text());
+  assert.deepEqual(await follow.json(),{following:true,handle:"wolfpal"});
+  const duplicate=await workerRequest(env,"/api/users/wolfpal/follow",{method:"POST",cookie:fox.cookie,body:{}});
+  assert.equal(duplicate.status,200);
+
+  await sqlite.prepare("INSERT INTO posts(user_id,body) VALUES(?,?)").run(2,"A post from someone I follow");
+  await sqlite.prepare("INSERT INTO posts(user_id,body) VALUES(?,?)").run(3,"A post from someone I do not follow");
+  const timeline=await workerRequest(env,"/api/posts?scope=following",{cookie:fox.cookie});
+  assert.equal(timeline.status,200);
+  const posts=(await timeline.json()).posts;
+  assert.equal(posts.length,1);
+  assert.equal(posts[0].handle,"wolfpal");
+
+  const profile=await workerRequest(env,"/api/users/wolfpal");
+  const profileUser=(await profile.json()).user;
+  assert.equal(profileUser.followerCount,1);
+  assert.equal(profileUser.followingCount,0);
+
+  const lists=await workerRequest(env,"/api/follows",{cookie:fox.cookie});
+  assert.equal(lists.status,200);
+  assert.equal((await lists.json()).following[0].handle,"wolfpal");
+
+  const unfollow=await workerRequest(env,"/api/users/wolfpal/follow",{method:"DELETE",cookie:fox.cookie,body:{}});
+  assert.deepEqual(await unfollow.json(),{following:false,handle:"wolfpal"});
+  const emptyTimeline=await workerRequest(env,"/api/posts?scope=following",{cookie:fox.cookie});
+  assert.equal((await emptyTimeline.json()).posts.length,0);
   sqlite.close();
 });
