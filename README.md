@@ -52,7 +52,7 @@ Do not deploy until the database ID has been replaced and the migrations have be
 npm test
 ```
 
-The test suite covers the legacy Express prototype, Worker health and request security, moderator authorization boundaries, D1-backed rate limiting, browser syntax, and both D1 migrations. Full integration tests against Wrangler local D1 are still required before deployment.
+The test suite covers the legacy Express prototype, Worker health and request security, moderator authorization boundaries, D1-backed rate limiting, browser syntax, and all five D1 migrations and media-upload integration. Full integration tests against Wrangler local D1 are still required before deployment.
 
  
 ## Moderator setup
@@ -61,4 +61,4 @@ Set the Cloudflare Worker environment variable `MODERATOR_HANDLES` to a comma-se
 
 
 ### Media storage setup
-Create the R2 bucket before deploying: `npx wrangler r2 bucket create fuzzd-media`. The Worker uses the `MEDIA` R2 binding. Uploads accept JPG, PNG, WebP, GIF, MP4, and WebM; images are limited to 10 MB and videos to 25 MB. Fuzzd caps its own stored media at 5 GiB and uploads at 800,000 per month to leave headroom under R2 standard free-tier allowances. Other apps on the same Cloudflare account share those allowances, and usage above the free tier can be billed.
+Create the R2 bucket before deploying: `npx wrangler r2 bucket create fuzzd-media`. The Worker uses the `MEDIA` R2 binding. Uploads accept JPG, PNG, WebP, GIF, MP4, and WebM; images are limited to 10 MB and videos to 25 MB. Fuzzd caps its own stored media at 5 GiB, uploads at 800,000 per month, and media reads at 50,000 per day to leave headroom under R2 standard free-tier allowances. Other apps on the same Cloudflare account share those allowances, and usage above the free tier can be billed.
