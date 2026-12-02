@@ -131,7 +131,6 @@ async function api(request, env) {
     return json({post:{...post,handle:user.handle,displayName:user.display_name}},201);
   }
   let match=path.match(/^\/api\/posts\/(\d+)\/likes$/);
-  if(match && method==="POST" && path.endsWith("/comments") && !(await rateLimit(request,db,"comments",20))) return error("Too many comments. Please wait a minute.",429);
   if(match && method==="POST") {
     const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
     const id=Number(match[1]), existing=await db.prepare("SELECT 1 FROM post_likes WHERE post_id=? AND user_id=?").bind(id,user.id).first();
@@ -141,6 +140,7 @@ async function api(request, env) {
     return json({liked:!existing,likeCount:count.count});
   }
   match=path.match(/^\/api\/posts\/(\d+)\/comments$/);
+  if(match && method==="POST" && !(await rateLimit(request,db,"comments",20))) return error("Too many comments. Please wait a minute.",429);
   if(match && method==="GET") {
     const comments=await db.prepare("SELECT c.id,c.body,c.created_at AS createdAt,u.handle,u.display_name AS displayName FROM comments c JOIN users u ON u.id=c.user_id WHERE c.post_id=? ORDER BY c.id LIMIT 100").bind(Number(match[1])).all();
     return json({comments:comments.results});
