@@ -20,7 +20,7 @@
   "dependencies": {
     "better-sqlite3": "^11.8.1",
     "express": "^5.1.0",
-    "express-rate-limit": "^7.5.0",
+    "express-rate-limit": "^8.7.5",
     "helmet": "^8.1.0"
   },
   "description": "A customizable furry-community social app built for Cloudflare Workers and D1."
