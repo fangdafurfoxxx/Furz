@@ -167,6 +167,56 @@ async function api(request, env) {
     const friendship=viewer&&viewer.id!==target.id?await db.prepare("SELECT id,requester_id,recipient_id,status FROM friend_requests WHERE (requester_id=? AND recipient_id=?) OR (requester_id=? AND recipient_id=?) ORDER BY id DESC LIMIT 1").bind(viewer.id,target.id,target.id,viewer.id).first():null;
     return json({user:{id:target.id,handle:target.handle,displayName:target.display_name,createdAt:target.created_at,profile:profile||{bio:"",species:"",pronouns:"",location:"",website:"",updatedAt:null},friendship:friendship?{id:friendship.id,status:friendship.status,direction:friendship.requester_id===viewer.id?"outgoing":"incoming"}:null,isMe:Boolean(viewer&&viewer.id===target.id)}});
   }
+
+  if(method==="POST" && path.match(/^\\/api\\/friends\\/[a-z0-9_]{3,24}$/)) {
+    const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
+    const handle=path.split("/").pop().toLowerCase(), target=await db.prepare("SELECT id FROM users WHERE handle=?").bind(handle).first();
+    if(!target) return error("Account not found.",404);
+    if(target.id===user.id) return error("You cannot add yourself.");
+    const current=await db.prepare("SELECT * FROM friend_requests WHERE (requester_id=? AND recipient_id=?) OR (requester_id=? AND recipient_id=?) ORDER BY id DESC LIMIT 1").bind(user.id,target.id,target.id,user.id).first();
+    if(current?.status==="accepted") return error("You are already friends.",409);
+    if(current?.status==="pending") return error(current.recipient_id===user.id?"This person has already sent you a request.":"Friend request already sent.",409);
+    if(current) {
+      await db.prepare("UPDATE friend_requests SET requester_id=?,recipient_id=?,status='pending',created_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(user.id,target.id,current.id).run();
+      return json({requestId:current.id,status:"pending"},201);
+    }
+    const result=await db.prepare("INSERT INTO friend_requests(requester_id,recipient_id,status) VALUES(?,?,'pending')").bind(user.id,target.id).run();
+    return json({requestId:result.meta.last_row_id,status:"pending"},201);
+  }
+  match=path.match(/^\\/api\\/friends\\/requests\\/(\\d+)$/);
+  if(match && method==="POST") {
+    const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
+    const action=clean(data.action);
+    if(!["accept","decline"].includes(action)) return error("Choose accept or decline for a valid request.");
+    const reqRow=await db.prepare("SELECT id FROM friend_requests WHERE id=? AND recipient_id=? AND status='pending'").bind(Number(match[1]),user.id).first();
+    if(!reqRow) return error("Pending request not found.",404);
+    await db.prepare("UPDATE friend_requests SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(action==="accept"?"accepted":"declined",reqRow.id).run();
+    return json({status:action==="accept"?"accepted":"declined"});
+  }
+  match=path.match(/^\\/api\\/friends\\/([a-z0-9_]{3,24})$/);
+  if(match && method==="DELETE") {
+    const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
+    const target=await db.prepare("SELECT id FROM users WHERE handle=?").bind(match[1].toLowerCase()).first();
+    if(!target) return error("Account not found.",404);
+    await db.prepare("DELETE FROM friend_requests WHERE status='accepted' AND ((requester_id=? AND recipient_id=?) OR (requester_id=? AND recipient_id=?))").bind(user.id,target.id,target.id,user.id).run();
+    return new Response(null,{status:204});
+  }
+  match=path.match(/^\\/api\\/messages\\/([a-z0-9_]{3,24})$/);
+  if(match && (method==="GET" || method==="POST")) {
+    const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
+    const target=await db.prepare("SELECT id,handle,display_name AS displayName FROM users WHERE handle=?").bind(match[1].toLowerCase()).first();
+    if(!target) return error("Account not found.",404);
+    const friendship=await db.prepare("SELECT 1 FROM friend_requests WHERE status='accepted' AND ((requester_id=? AND recipient_id=?) OR (requester_id=? AND recipient_id=?))").bind(user.id,target.id,target.id,user.id).first();
+    if(!friendship) return error("You can message friends only. Send or accept a friend request first.",403);
+    if(method==="GET") {
+      const messages=await db.prepare("SELECT m.id,m.body,m.created_at AS createdAt,m.sender_id AS senderId,u.handle AS senderHandle FROM direct_messages m JOIN users u ON u.id=m.sender_id WHERE (m.sender_id=? AND m.recipient_id=?) OR (m.sender_id=? AND m.recipient_id=?) ORDER BY m.id DESC LIMIT 100").bind(user.id,target.id,target.id,user.id).all();
+      return json({conversation:target,messages:messages.results.reverse()});
+    }
+    const text=clean(data.body); if(!text||text.length>2000) return error("Messages must be 1–2,000 characters.");
+    const result=await db.prepare("INSERT INTO direct_messages(sender_id,recipient_id,body) VALUES(?,?,?)").bind(user.id,target.id,text).run();
+    const message=await db.prepare("SELECT id,body,created_at AS createdAt,sender_id AS senderId FROM direct_messages WHERE id=?").bind(result.meta.last_row_id).first();
+    return json({message},201);
+  }
   return error("Not found.",404);
 }
 
