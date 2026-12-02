@@ -48,7 +48,20 @@ async function requireUser(request, db) {
   const user=await currentUser(request,db);
   return user || null;
 }
-const error = (message,status=400) => json({error:message},status);
+
+async function rateLimit(request, db, scope, limit, windowMs=60000) {
+  const ip=request.headers.get("cf-connecting-ip") || "unknown";
+  const key=await hash("fuzzd-rate:"+scope+":"+ip);
+  const now=Date.now(), cutoff=now-windowMs;
+  const row=await db.prepare(`INSERT INTO api_rate_limits(rate_key,window_started_at,request_count)
+    VALUES(?,?,1)
+    ON CONFLICT(rate_key) DO UPDATE SET
+      request_count=CASE WHEN window_started_at<=? THEN 1 ELSE request_count+1 END,
+      window_started_at=CASE WHEN window_started_at<=? THEN excluded.window_started_at ELSE window_started_at END
+    RETURNING request_count AS count`).bind(key,now,cutoff,cutoff).first();
+  return Number(row?.count||0)<=limit;
+}
+\nconst error = (message,status=400) => json({error:message},status);
 
 async function api(request, env) {
   const db=env.DB, url=new URL(request.url), path=url.pathname, method=request.method;
@@ -67,7 +80,7 @@ async function api(request, env) {
     try { data=await body(request); } catch { return error("Invalid or oversized JSON request body."); }
   }
 
-  if(method==="POST" && path==="/api/auth/register") {
+  if((method==="POST" && (path==="/api/auth/register" || path==="/api/auth/login")) && !(await rateLimit(request,db,"auth",8))) return error("Too many sign-in attempts. Try again in a minute.",429);\n  if(method==="POST" && path==="/api/auth/register") {
     const handle=clean(data.handle).toLowerCase(), email=clean(data.email).toLowerCase();
     const displayName=clean(data.displayName || handle), password=typeof data.password==="string"?data.password:"";
     if(!/^[a-z0-9_]{3,24}$/.test(handle)) return error("Handle must be 3–24 characters: letters, numbers, or underscores.");
@@ -107,7 +120,7 @@ async function api(request, env) {
       FROM posts p JOIN users u ON u.id=p.user_id ORDER BY p.id DESC LIMIT 50`).bind(user?.id??null,user?.id??null).all();
     return json({posts:posts.results});
   }
-  if(method==="POST" && path==="/api/posts") {
+  if(method==="POST" && path==="/api/posts" && !(await rateLimit(request,db,"posts",10))) return error("Too many posts. Please wait a minute.",429);\n  if(method==="POST" && path==="/api/posts") {
     const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
     const text=clean(data.body); if(!text||text.length>2000) return error("Posts must be 1–2,000 characters.");
     const result=await db.prepare("INSERT INTO posts(user_id,body) VALUES(?,?)").bind(user.id,text).run();
@@ -115,7 +128,7 @@ async function api(request, env) {
     return json({post:{...post,handle:user.handle,displayName:user.display_name}},201);
   }
   let match=path.match(/^\/api\/posts\/(\d+)\/likes$/);
-  if(match && method==="POST") {
+  if(match && method==="POST" && path.endsWith("/comments") && !(await rateLimit(request,db,"comments",20))) return error("Too many comments. Please wait a minute.",429);\n  if(match && method==="POST") {
     const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
     const id=Number(match[1]), existing=await db.prepare("SELECT 1 FROM post_likes WHERE post_id=? AND user_id=?").bind(id,user.id).first();
     if(existing) await db.prepare("DELETE FROM post_likes WHERE post_id=? AND user_id=?").bind(id,user.id).run();
@@ -167,7 +180,7 @@ async function api(request, env) {
     if(!result.meta?.changes) return error("Report not found.",404);
     return json({id:Number(match[1]),status});
   }
-  if(method==="POST" && path==="/api/reports") {
+  if(method==="POST" && path==="/api/reports" && !(await rateLimit(request,db,"reports",5))) return error("Too many reports. Please wait a minute.",429);\n  if(method==="POST" && path==="/api/reports") {
     const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
     const handle=clean(data.reportedHandle).toLowerCase(), reason=clean(data.reason).toLowerCase(), details=clean(data.details);
     const allowed=["harassment","hate","spam","impersonation","inappropriate content","other"];
@@ -240,7 +253,7 @@ async function api(request, env) {
     return new Response(null,{status:204});
   }
   match=path.startsWith("/api/messages/") ? [null,path.split("/").pop()] : null;
-  if(match && (method==="GET" || method==="POST")) {
+  if(match && method==="POST" && !(await rateLimit(request,db,"messages",30))) return error("Too many messages. Please wait a minute.",429);\n  if(match && (method==="GET" || method==="POST")) {
     const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
     const target=await db.prepare("SELECT id,handle,display_name AS displayName FROM users WHERE handle=?").bind(match[1].toLowerCase()).first();
     if(!target) return error("Account not found.",404);
