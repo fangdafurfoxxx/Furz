@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: fuzzd
+    runtime: node
+    plan: starter
+    region: oregon
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_PATH
+        value: /var/data/fuzzd.sqlite
+    disk:
+      name: fuzzd-data
+      mountPath: /var/data
+      sizeGB: 1
