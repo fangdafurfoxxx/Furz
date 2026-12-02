@@ -6,13 +6,16 @@ import { randomBytes, scrypt as scryptCallback, timingSafeEqual, createHash } fr
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { mkdirSync } from "node:fs";
 
 const scrypt = promisify(scryptCallback);
 const app = express();
 const port = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === "production";
 const appOrigin = process.env.APP_ORIGIN || `http://localhost:${port}`;
-const db = new Database(process.env.DATABASE_PATH || "./fuzzd.sqlite");
+const databasePath = process.env.DATABASE_PATH || "./fuzzd.sqlite";
+if (databasePath !== ":memory:") mkdirSync(path.dirname(path.resolve(databasePath)), { recursive: true });
+const db = new Database(databasePath);
 db.pragma("journal_mode = WAL");
 db.pragma("foreign_keys = ON");
 
