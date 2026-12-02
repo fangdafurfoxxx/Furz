@@ -182,6 +182,32 @@ test("D1 integration: registration, reports, and moderator triage work end to en
 });
 
 
+
+test("D1 integration: stories publish, appear in the feed, and expire after 24 hours", async () => {
+  const sqlite=new Database(":memory:");
+  sqlite.pragma("foreign_keys = ON");
+  for(const file of ["0001_initial.sql","0002_rate_limits.sql","0003_groups.sql","0004_stories.sql"]) sqlite.exec(readFileSync("migrations/"+file,"utf8"));
+  const env={DB:d1Adapter(sqlite)};
+  const registration=await workerRequest(env,"/api/auth/register",{
+    method:"POST",body:{handle:"story_teller",email:"stories@example.test",displayName:"Story Teller",password:"correct-horse-battery"}
+  });
+  assert.equal(registration.status,201);
+  const cookie=registration.headers.get("set-cookie").split(";")[0];
+  const created=await workerRequest(env,"/api/stories",{
+    method:"POST",cookie,body:{body:"A little update from my den 🐾"}
+  });
+  assert.equal(created.status,201);
+  const story=(await created.json()).story;
+  assert.equal(story.body,"A little update from my den 🐾");
+  assert.ok(story.expiresAt>Date.now()/1000);
+  const feed=await workerRequest(env,"/api/stories");
+  assert.equal((await feed.json()).stories.length,1);
+  sqlite.prepare("UPDATE stories SET expires_at=? WHERE id=?").run(Math.floor(Date.now()/1000)-1,story.id);
+  const expired=await workerRequest(env,"/api/stories");
+  assert.equal((await expired.json()).stories.length,0);
+  sqlite.close();
+});
+
 test("D1 integration: create a community, join it, and publish a group post", async () => {
   const sqlite=new Database(":memory:");
   sqlite.pragma("foreign_keys = ON");
