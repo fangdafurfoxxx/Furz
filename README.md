@@ -1,62 +1,55 @@
 # Fuzzd 🐾
 
-A customizable furry-community social app with a dark, responsive interface and an actively developed API.
+A customizable furry-community social app with a dark, responsive interface, custom themes, community posts, and a Cloudflare Workers + D1 backend migration in progress.
 
-## Run locally
+## Free-tier hosting target
 
-Requires Node.js 20 or newer.
+Fuzzd is being prepared for Cloudflare Workers and D1. The project does not require a paid plan or paid domain. A free `workers.dev` address can be used after the owner connects a Cloudflare account and deploys it. Free-tier quotas and feature limits apply; the app must not silently upgrade or incur paid usage.
+
+## Local Cloudflare development
+
+Requires Node.js 20 or newer and a Cloudflare account only for remote deployment. Local Worker development uses Wrangler and a local D1 database.
 
 ```bash
 npm install
-cp .env.example .env
-npm start
+npm run db:migrate:local
+npm run cf:dev
 ```
 
-Open http://localhost:3000. The Express app serves the frontend and API from the same origin. SQLite creates its database and parent directory automatically at `DATABASE_PATH`.
+Open the local URL printed by Wrangler. Local D1 data is separate from any remote database.
 
-Run automated integration tests with:
+## Set up a free Cloudflare deployment
+
+1. Create a free Cloudflare account.
+2. Run `npm run db:create` and copy the generated database ID into `wrangler.toml`, replacing the all-zero placeholder.
+3. Run `npm run db:migrate:remote` to create the D1 schema.
+4. Run `npm run cf:deploy` to publish the Worker and static assets to the free `workers.dev` subdomain.
+
+Do not deploy until the database ID has been replaced and the migrations have been applied. No Cloudflare account, database, or deployment has been created by this repository change.
+
+## Current implementation
+
+- Static front end is packaged from `public/`; it includes the Fuzzd logo artwork.
+- D1 migration defines users, sessions, posts, likes, comments, reports, profiles, friend requests, and direct messages.
+- Worker API includes registration/login/logout, session lookup, feed, post creation, likes, comments, reporting, public profiles, and profile editing.
+- Passwords for new Worker accounts use PBKDF2-SHA-256 via the Web Crypto API; session tokens are random and only their SHA-256 hashes are stored.
+- Browser theme preferences remain local to the device.
+- The legacy Express/SQLite server remains in the repository for reference while the Worker migration is completed; it is no longer the Cloudflare entry point.
+
+## Not finished / do not treat as production-ready
+
+- Friend request and direct-message API routes still need to be ported to the Worker, then connected to their browser screens.
+- Email verification, password recovery, account deletion/export, MFA, and a formal CSRF token flow are not implemented.
+- Per-IP/account rate limiting needs a Cloudflare-compatible shared implementation; the old Express in-memory limiter does not apply to Workers.
+- Reports are stored but there is no moderator dashboard, triage tooling, or staffed moderation operation.
+- Groups, stories, image/video uploads, live streaming, voice chat, and music sharing are not implemented.
+- Media storage, moderation tooling, privacy controls, abuse prevention, backup/restore, security review, and load testing remain before public launch.
+- Existing local SQLite accounts/data are not automatically migrated into D1. A deliberate export/import process is required if existing test data needs preserving.
+
+## Tests
 
 ```bash
 npm test
 ```
 
-GitHub Actions runs the test suite on pushes to `main` and pull requests targeting `main`.
-
-## Working features
-
-- Sign-up and sign-in with scrypt password hashing.
-- Random opaque sessions stored as SHA-256 hashes in HttpOnly, SameSite=Strict cookies.
-- Session lookup and logout.
-- Persistent text posts and a shared feed.
-- User reports stored in a moderation queue.\n- Editable fursona profiles with bio, species, pronouns, location and HTTPS website fields.\n- Friend requests with incoming/outgoing lists, accept/decline and removal.\n- Persistent one-to-one direct messages restricted to accepted friends.
-- User-generated post text is HTML-escaped before it is rendered.
-- Dark/light themes, accent colors, layout density and corner-radius preferences saved in browser localStorage.
-- API security headers, request size limits, validation, rate limits and basic same-origin / Fetch Metadata checks.
-
-## API routes
-
-- `GET /api/health`
-- `POST /api/auth/register`
-- `POST /api/auth/login`
-- `POST /api/auth/logout`
-- `GET /api/auth/me`
-- `GET /api/posts`
-- `POST /api/posts` (authenticated)
-- `POST /api/reports` (authenticated)\n- `GET /api/users/:handle` (public profile)\n- `PUT /api/profile` (authenticated profile edit)\n- `GET /api/friends` (authenticated friend list and requests)\n- `POST /api/friends/:handle` (send request)\n- `POST /api/friends/requests/:requestId` (accept/decline)\n- `DELETE /api/friends/:handle` (remove friend)\n- `GET /api/messages/:handle` and `POST /api/messages/:handle` (accepted friends only)
-
-## Current limitations — not ready for public launch
-
-This is still an early build. Do not treat it as a production social network yet.
-
-- No email verification, password reset, account deletion/export, MFA, or formal CSRF token flow.
-- No moderator dashboard, report triage tooling, or staffed moderation operation. Reports are saved but not yet reviewed.
-- The profile, friend-request and one-to-one text messaging APIs are implemented; the current browser UI still needs dedicated profile and inbox screens.\n- No groups, stories, image/video uploads, live streaming, voice chat, or music integrations.
-- SQLite is suitable for local development and a small prototype, not a multi-instance production deployment.
-- The in-memory rate limiter is per-process and resets on restart.
-- Demo content may appear when the API cannot be reached; it is not real user content.
-
-Before public deployment: use HTTPS; set `NODE_ENV=production` and the exact public `APP_ORIGIN`; use a managed database and durable backups; add email verification/recovery and CSRF protection; implement moderator-only access controls and a real review process; add media validation/scanning; and run security and load testing. Never commit `.env`, database files, or secrets.
-
-## Repository safety
-
-The project ignores `.env`, SQLite files, local data and `node_modules`. Keep production credentials in your deployment provider's secret manager.
+The legacy Node test suite covers the existing Express prototype. Worker-specific tests and D1 integration tests still need to be added before deployment.

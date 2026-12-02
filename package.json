@@ -6,13 +6,22 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "cf:dev": "npx wrangler dev",
+    "cf:deploy": "npx wrangler deploy",
+    "db:create": "npx wrangler d1 create fuzzd-db",
+    "db:migrate:local": "npx wrangler d1 migrations apply fuzzd-db --local",
+    "db:migrate:remote": "npx wrangler d1 migrations apply fuzzd-db --remote",
+    "check:worker": "node --check worker.js"
   },
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
     "better-sqlite3": "^11.8.1",
     "express": "^5.1.0",
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.1.0"
-  }
+  },
+  "description": "A customizable furry-community social app built for Cloudflare Workers and D1."
 }

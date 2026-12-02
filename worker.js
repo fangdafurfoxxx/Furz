@@ -1,0 +1,232 @@
+const SESSION_MS = 7 * 24 * 60 * 60 * 1000;
+const encoder = new TextEncoder();
+const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), {
+  status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers }
+});
+const clean = value => typeof value === "string" ? value.trim() : "";
+const hash = async value => hex(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
+const hex = bytes => [...new Uint8Array(bytes)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+const randomToken = () => {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+};
+async function passwordHash(password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name:"PBKDF2", hash:"SHA-256", salt, iterations:210000 }, key, 256);
+  return "pbkdf2$210000$" + hex(salt) + "$" + hex(bits);
+}
+async function passwordMatches(password, stored) {
+  const [scheme, rounds, saltHex, expectedHex] = String(stored || "").split("$");
+  if (scheme !== "pbkdf2" || rounds !== "210000" || !/^[a-f0-9]{32}$/.test(saltHex || "") || !/^[a-f0-9]{64}$/.test(expectedHex || "")) return false;
+  const salt = new Uint8Array(saltHex.match(/../g).map(x => parseInt(x,16)));
+  const key = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name:"PBKDF2", hash:"SHA-256", salt, iterations:210000 }, key, 256);
+  return hex(bits) === expectedHex;
+}
+function cookies(request) {
+  return Object.fromEntries((request.headers.get("cookie") || "").split(";").map(part => {
+    const i=part.indexOf("="); return i<0?["",""]:[part.slice(0,i).trim(),part.slice(i+1).trim()];
+  }).filter(([k])=>k));
+}
+function cookie(token, maxAge=604800) {
+  return "fuzzd_session="+token+"; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age="+maxAge;
+}
+function publicUser(row) { return { id:row.id, handle:row.handle, displayName:row.display_name, createdAt:row.created_at }; }
+async function body(request) {
+  const length=Number(request.headers.get("content-length") || 0);
+  if(length>32768) throw new Error("Request body is too large.");
+  return await request.json();
+}
+async function currentUser(request, db) {
+  const token=cookies(request).fuzzd_session;
+  if(!token) return null;
+  return await db.prepare("SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?")
+    .bind(await hash(token),Date.now()).first();
+}
+async function requireUser(request, db) {
+  const user=await currentUser(request,db);
+  return user || null;
+}
+const error = (message,status=400) => json({error:message},status);
+
+async function api(request, env) {
+  const db=env.DB, url=new URL(request.url), path=url.pathname, method=request.method;
+  if(method==="GET" && path==="/api/health") return json({status:"ok",service:"fuzzd-worker",database:"connected"});
+  if(!db) return error("D1 database binding is not configured.",503);
+  const unsafe=["POST","PUT","PATCH","DELETE"].includes(method);
+  const origin=request.headers.get("origin");
+  if(unsafe && origin && origin!==url.origin) return error("Request origin not allowed.",403);
+  let data={};
+  if(unsafe) { try { data=await body(request); } catch { return error("Invalid or oversized JSON request body."); } }
+
+  if(method==="POST" && path==="/api/auth/register") {
+    const handle=clean(data.handle).toLowerCase(), email=clean(data.email).toLowerCase();
+    const displayName=clean(data.displayName || handle), password=typeof data.password==="string"?data.password:"";
+    if(!/^[a-z0-9_]{3,24}$/.test(handle)) return error("Handle must be 3–24 characters: letters, numbers, or underscores.");
+    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254) return error("Enter a valid email address.");
+    if(password.length<12||password.length>128) return error("Password must be 12–128 characters.");
+    if(!displayName||displayName.length>40) return error("Display name must be 1–40 characters.");
+    try {
+      const result=await db.prepare("INSERT INTO users(handle,email,display_name,password_hash) VALUES(?,?,?,?)").bind(handle,email,displayName,await passwordHash(password)).run();
+      const user=await db.prepare("SELECT * FROM users WHERE id=?").bind(result.meta.last_row_id).first();
+      const token=randomToken();
+      await db.prepare("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)").bind(await hash(token),user.id,Date.now()+SESSION_MS).run();
+      return json({user:publicUser(user)},201,{"set-cookie":cookie(token)});
+    } catch { return error("That handle or email is already registered.",409); }
+  }
+  if(method==="POST" && path==="/api/auth/login") {
+    const login=clean(data.login).toLowerCase(), password=typeof data.password==="string"?data.password:"";
+    const user=await db.prepare("SELECT * FROM users WHERE handle=? OR email=?").bind(login,login).first();
+    if(!user || !(await passwordMatches(password,user.password_hash))) return error("Incorrect handle/email or password.",401);
+    const token=randomToken();
+    await db.prepare("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)").bind(await hash(token),user.id,Date.now()+SESSION_MS).run();
+    return json({user:publicUser(user)},200,{"set-cookie":cookie(token)});
+  }
+  if(method==="POST" && path==="/api/auth/logout") {
+    const token=cookies(request).fuzzd_session;
+    if(token) await db.prepare("DELETE FROM sessions WHERE token_hash=?").bind(await hash(token)).run();
+    return new Response(null,{status:204,headers:{"set-cookie":cookie("",0),"cache-control":"no-store"}});
+  }
+  if(method==="GET" && path==="/api/auth/me") {
+    const user=await currentUser(request,db); return user?json({user:publicUser(user)}):error("Sign in to continue.",401);
+  }
+  if(method==="GET" && path==="/api/posts") {
+    const user=await currentUser(request,db);
+    const posts=await db.prepare(`SELECT p.id,p.body,p.created_at AS createdAt,u.handle,u.display_name AS displayName,
+      (SELECT COUNT(*) FROM post_likes l WHERE l.post_id=p.id) AS likeCount,
+      (SELECT COUNT(*) FROM comments c WHERE c.post_id=p.id) AS commentCount,
+      CASE WHEN ? IS NULL THEN 0 ELSE EXISTS(SELECT 1 FROM post_likes l WHERE l.post_id=p.id AND l.user_id=?) END AS likedByMe
+      FROM posts p JOIN users u ON u.id=p.user_id ORDER BY p.id DESC LIMIT 50`).bind(user?.id??null,user?.id??null).all();
+    return json({posts:posts.results});
+  }
+  if(method==="POST" && path==="/api/posts") {
+    const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
+    const text=clean(data.body); if(!text||text.length>2000) return error("Posts must be 1–2,000 characters.");
+    const result=await db.prepare("INSERT INTO posts(user_id,body) VALUES(?,?)").bind(user.id,text).run();
+    const post=await db.prepare("SELECT id,body,created_at AS createdAt FROM posts WHERE id=?").bind(result.meta.last_row_id).first();
+    return json({post:{...post,handle:user.handle,displayName:user.display_name}},201);
+  }
+  let match=path.match(/^\/api\/posts\/(\d+)\/likes$/);
+  if(match && method==="POST") {
+    const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
+    const id=Number(match[1]), existing=await db.prepare("SELECT 1 FROM post_likes WHERE post_id=? AND user_id=?").bind(id,user.id).first();
+    if(existing) await db.prepare("DELETE FROM post_likes WHERE post_id=? AND user_id=?").bind(id,user.id).run();
+    else await db.prepare("INSERT INTO post_likes(post_id,user_id) VALUES(?,?)").bind(id,user.id).run();
+    const count=await db.prepare("SELECT COUNT(*) AS count FROM post_likes WHERE post_id=?").bind(id).first();
+    return json({liked:!existing,likeCount:count.count});
+  }
+  match=path.match(/^\/api\/posts\/(\d+)\/comments$/);
+  if(match && method==="GET") {
+    const comments=await db.prepare("SELECT c.id,c.body,c.created_at AS createdAt,u.handle,u.display_name AS displayName FROM comments c JOIN users u ON u.id=c.user_id WHERE c.post_id=? ORDER BY c.id LIMIT 100").bind(Number(match[1])).all();
+    return json({comments:comments.results});
+  }
+  if(match && method==="POST") {
+    const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
+    const text=clean(data.body), postId=Number(match[1]); if(!text||text.length>1000) return error("Comments must be 1–1,000 characters.");
+    const post=await db.prepare("SELECT id FROM posts WHERE id=?").bind(postId).first(); if(!post) return error("Post not found.",404);
+    const result=await db.prepare("INSERT INTO comments(post_id,user_id,body) VALUES(?,?,?)").bind(postId,user.id,text).run();
+    const comment=await db.prepare("SELECT c.id,c.body,c.created_at AS createdAt,u.handle,u.display_name AS displayName FROM comments c JOIN users u ON u.id=c.user_id WHERE c.id=?").bind(result.meta.last_row_id).first();
+    return json({comment},201);
+  }
+  if(method==="POST" && path==="/api/reports") {
+    const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
+    const handle=clean(data.reportedHandle).toLowerCase(), reason=clean(data.reason).toLowerCase(), details=clean(data.details);
+    const allowed=["harassment","hate","spam","impersonation","inappropriate content","other"];
+    if(!handle||!allowed.includes(reason)||details.length>1000) return error("Choose a report reason and provide valid details (up to 1,000 characters).");
+    const target=await db.prepare("SELECT id FROM users WHERE handle=?").bind(handle).first();
+    if(!target) return error("That account could not be found.",404);
+    if(target.id===user.id) return error("You cannot report your own account.");
+    const result=await db.prepare("INSERT INTO reports(reporter_id,reported_user_id,reason,details) VALUES(?,?,?,?)").bind(user.id,target.id,reason,details).run();
+    return json({reportId:result.meta.last_row_id,status:"pending",message:"Your report was sent to the moderation queue."},201);
+  }
+  if(method==="GET" && path==="/api/friends") {
+    const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
+    const [friends,incoming,outgoing]=await Promise.all([
+      db.prepare("SELECT u.id,u.handle,u.display_name AS displayName FROM friend_requests f JOIN users u ON u.id=CASE WHEN f.requester_id=? THEN f.recipient_id ELSE f.requester_id END WHERE f.status='accepted' AND (f.requester_id=? OR f.recipient_id=?) ORDER BY u.handle").bind(user.id,user.id,user.id).all(),
+      db.prepare("SELECT f.id,u.handle,u.display_name AS displayName,f.created_at AS createdAt FROM friend_requests f JOIN users u ON u.id=f.requester_id WHERE f.recipient_id=? AND f.status='pending' ORDER BY f.id DESC").bind(user.id).all(),
+      db.prepare("SELECT f.id,u.handle,u.display_name AS displayName,f.created_at AS createdAt FROM friend_requests f JOIN users u ON u.id=f.recipient_id WHERE f.requester_id=? AND f.status='pending' ORDER BY f.id DESC").bind(user.id).all()
+    ]);
+    return json({friends:friends.results,incoming:incoming.results,outgoing:outgoing.results});
+  }
+  if(method==="PUT" && path==="/api/profile") {
+    const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
+    const p={bio:clean(data.bio),species:clean(data.species),pronouns:clean(data.pronouns),location:clean(data.location),website:clean(data.website)};
+    const limits={bio:500,species:60,pronouns:40,location:80,website:200};
+    for(const [key,value] of Object.entries(p)) if(value.length>limits[key]) return error(key+" must be "+limits[key]+" characters or fewer.");
+    if(p.website&&!/^https:\/\//i.test(p.website)) return error("Website must start with https://.");
+    await db.prepare("INSERT INTO profiles(user_id,bio,species,pronouns,location,website,updated_at) VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(user_id) DO UPDATE SET bio=excluded.bio,species=excluded.species,pronouns=excluded.pronouns,location=excluded.location,website=excluded.website,updated_at=CURRENT_TIMESTAMP").bind(user.id,p.bio,p.species,p.pronouns,p.location,p.website).run();
+    const profile=await db.prepare("SELECT bio,species,pronouns,location,website,updated_at AS updatedAt FROM profiles WHERE user_id=?").bind(user.id).first();
+    return json({profile});
+  }
+  match=path.match(/^\/api\/users\/([a-z0-9_]{3,24})$/);
+  if(match && method==="GET") {
+    const viewer=await currentUser(request,db), target=await db.prepare("SELECT id,handle,display_name,created_at FROM users WHERE handle=?").bind(match[1].toLowerCase()).first();
+    if(!target) return error("Account not found.",404);
+    const profile=await db.prepare("SELECT bio,species,pronouns,location,website,updated_at AS updatedAt FROM profiles WHERE user_id=?").bind(target.id).first();
+    const friendship=viewer&&viewer.id!==target.id?await db.prepare("SELECT id,requester_id,recipient_id,status FROM friend_requests WHERE (requester_id=? AND recipient_id=?) OR (requester_id=? AND recipient_id=?) ORDER BY id DESC LIMIT 1").bind(viewer.id,target.id,target.id,viewer.id).first():null;
+    return json({user:{id:target.id,handle:target.handle,displayName:target.display_name,createdAt:target.created_at,profile:profile||{bio:"",species:"",pronouns:"",location:"",website:"",updatedAt:null},friendship:friendship?{id:friendship.id,status:friendship.status,direction:friendship.requester_id===viewer.id?"outgoing":"incoming"}:null,isMe:Boolean(viewer&&viewer.id===target.id)}});
+  }
+
+  if(method==="POST" && path.startsWith("/api/friends/") && !path.includes("/requests/")) {
+    const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
+    const handle=path.split("/").pop().toLowerCase(), target=await db.prepare("SELECT id FROM users WHERE handle=?").bind(handle).first();
+    if(!target) return error("Account not found.",404);
+    if(target.id===user.id) return error("You cannot add yourself.");
+    const current=await db.prepare("SELECT * FROM friend_requests WHERE (requester_id=? AND recipient_id=?) OR (requester_id=? AND recipient_id=?) ORDER BY id DESC LIMIT 1").bind(user.id,target.id,target.id,user.id).first();
+    if(current?.status==="accepted") return error("You are already friends.",409);
+    if(current?.status==="pending") return error(current.recipient_id===user.id?"This person has already sent you a request.":"Friend request already sent.",409);
+    if(current) {
+      await db.prepare("UPDATE friend_requests SET requester_id=?,recipient_id=?,status='pending',created_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(user.id,target.id,current.id).run();
+      return json({requestId:current.id,status:"pending"},201);
+    }
+    const result=await db.prepare("INSERT INTO friend_requests(requester_id,recipient_id,status) VALUES(?,?,'pending')").bind(user.id,target.id).run();
+    return json({requestId:result.meta.last_row_id,status:"pending"},201);
+  }
+  match=path.startsWith("/api/friends/requests/") ? [null,path.split("/").pop()] : null;
+  if(match && method==="POST") {
+    const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
+    const action=clean(data.action);
+    if(!["accept","decline"].includes(action)) return error("Choose accept or decline for a valid request.");
+    const reqRow=await db.prepare("SELECT id FROM friend_requests WHERE id=? AND recipient_id=? AND status='pending'").bind(Number(match[1]),user.id).first();
+    if(!reqRow) return error("Pending request not found.",404);
+    await db.prepare("UPDATE friend_requests SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(action==="accept"?"accepted":"declined",reqRow.id).run();
+    return json({status:action==="accept"?"accepted":"declined"});
+  }
+  match=path.startsWith("/api/friends/") ? [null,path.split("/").pop()] : null;
+  if(match && method==="DELETE") {
+    const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
+    const target=await db.prepare("SELECT id FROM users WHERE handle=?").bind(match[1].toLowerCase()).first();
+    if(!target) return error("Account not found.",404);
+    await db.prepare("DELETE FROM friend_requests WHERE status='accepted' AND ((requester_id=? AND recipient_id=?) OR (requester_id=? AND recipient_id=?))").bind(user.id,target.id,target.id,user.id).run();
+    return new Response(null,{status:204});
+  }
+  match=path.startsWith("/api/messages/") ? [null,path.split("/").pop()] : null;
+  if(match && (method==="GET" || method==="POST")) {
+    const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
+    const target=await db.prepare("SELECT id,handle,display_name AS displayName FROM users WHERE handle=?").bind(match[1].toLowerCase()).first();
+    if(!target) return error("Account not found.",404);
+    const friendship=await db.prepare("SELECT 1 FROM friend_requests WHERE status='accepted' AND ((requester_id=? AND recipient_id=?) OR (requester_id=? AND recipient_id=?))").bind(user.id,target.id,target.id,user.id).first();
+    if(!friendship) return error("You can message friends only. Send or accept a friend request first.",403);
+    if(method==="GET") {
+      const messages=await db.prepare("SELECT m.id,m.body,m.created_at AS createdAt,m.sender_id AS senderId,u.handle AS senderHandle FROM direct_messages m JOIN users u ON u.id=m.sender_id WHERE (m.sender_id=? AND m.recipient_id=?) OR (m.sender_id=? AND m.recipient_id=?) ORDER BY m.id DESC LIMIT 100").bind(user.id,target.id,target.id,user.id).all();
+      return json({conversation:target,messages:messages.results.reverse()});
+    }
+    const text=clean(data.body); if(!text||text.length>2000) return error("Messages must be 1–2,000 characters.");
+    const result=await db.prepare("INSERT INTO direct_messages(sender_id,recipient_id,body) VALUES(?,?,?)").bind(user.id,target.id,text).run();
+    const message=await db.prepare("SELECT id,body,created_at AS createdAt,sender_id AS senderId FROM direct_messages WHERE id=?").bind(result.meta.last_row_id).first();
+    return json({message},201);
+  }
+  return error("Not found.",404);
+}
+
+export default {
+  async fetch(request, env) {
+    const url=new URL(request.url);
+    if(url.pathname.startsWith("/api/")) {
+      try { return await api(request,env); }
+      catch (cause) { console.error("Fuzzd Worker error",cause); return error("Something went wrong. Please try again.",500); }
+    }
+    return env.ASSETS.fetch(request);
+  }
+};
