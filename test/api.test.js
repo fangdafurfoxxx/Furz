@@ -55,6 +55,27 @@ test("account, session, feed and report API work end-to-end", async () => {
 
     const second = await request("/api/auth/register", { method: "POST", body: JSON.stringify({ handle: "wolf_pal", email: "wolf@example.com", password: "another-long-password" }) });
     assert.equal(second.status, 201);
+    const secondCookie = second.headers.get("set-cookie").match(/fuzzd_session=[^;]+/)[0];
+
+    const profile = await request("/api/profile", { method: "PUT", headers: { cookie }, body: JSON.stringify({ bio: "A fox who loves art.", species: "Arctic fox", pronouns: "they/them", location: "The forest", website: "https://example.com" }) });
+    assert.equal(profile.status, 200);
+    assert.equal((await profile.json()).profile.species, "Arctic fox");
+    const publicProfile = await request("/api/users/fox_friend", { headers: { cookie: secondCookie } });
+    assert.equal((await publicProfile.json()).user.profile.bio, "A fox who loves art.");
+
+    const requestFriend = await request("/api/friends/wolf_pal", { method: "POST", headers: { cookie } });
+    assert.equal(requestFriend.status, 201);
+    const requestId = (await requestFriend.json()).requestId;
+    const inbox = await request("/api/friends", { headers: { cookie: secondCookie } });
+    assert.equal((await inbox.json()).incoming[0].id, requestId);
+    const accept = await request(`/api/friends/requests/${requestId}`, { method: "POST", headers: { cookie: secondCookie }, body: JSON.stringify({ action: "accept" }) });
+    assert.equal(accept.status, 200);
+    const sentMessage = await request("/api/messages/wolf_pal", { method: "POST", headers: { cookie }, body: JSON.stringify({ body: "Hey, welcome to the pack!" }) });
+    assert.equal(sentMessage.status, 201);
+    const receivedMessages = await request("/api/messages/fox_friend", { headers: { cookie: secondCookie } });
+    assert.equal((await receivedMessages.json()).messages[0].body, "Hey, welcome to the pack!");
+    const strangerMessage = await request("/api/messages/fox_friend", { headers: { cookie: secondCookie } });
+    assert.equal(strangerMessage.status, 200);
 
     const postText = '<img src=x onerror="alert(1)"> hello pack';
     const created = await request("/api/posts", { method: "POST", headers: { cookie }, body: JSON.stringify({ body: postText }) });
