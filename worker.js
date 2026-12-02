@@ -52,13 +52,20 @@ const error = (message,status=400) => json({error:message},status);
 
 async function api(request, env) {
   const db=env.DB, url=new URL(request.url), path=url.pathname, method=request.method;
-  if(method==="GET" && path==="/api/health") return json({status:"ok",service:"fuzzd-worker",database:"connected"});
+  if(method==="GET" && path==="/api/health") {
+    if(!db) return error("D1 database binding is not configured.",503);
+    try { await db.prepare("SELECT 1 AS ok").first(); return json({status:"ok",service:"fuzzd-worker",database:"connected"}); }
+    catch { return error("D1 database is unavailable.",503); }
+  }
   if(!db) return error("D1 database binding is not configured.",503);
   const unsafe=["POST","PUT","PATCH","DELETE"].includes(method);
   const origin=request.headers.get("origin");
-  if(unsafe && origin && origin!==url.origin) return error("Request origin not allowed.",403);
+  if(unsafe && origin!==url.origin) return error("Request origin not allowed.",403);
   let data={};
-  if(unsafe) { try { data=await body(request); } catch { return error("Invalid or oversized JSON request body."); } }
+  if(unsafe) {
+    if(!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) return error("Content-Type must be application/json.",415);
+    try { data=await body(request); } catch { return error("Invalid or oversized JSON request body."); }
+  }
 
   if(method==="POST" && path==="/api/auth/register") {
     const handle=clean(data.handle).toLowerCase(), email=clean(data.email).toLowerCase();
