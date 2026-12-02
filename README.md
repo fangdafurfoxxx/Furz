@@ -42,7 +42,7 @@ Do not deploy until the database ID has been replaced and the migrations have be
 - Email verification, password recovery, account deletion/export, MFA, and a formal CSRF token flow are not implemented.
 - D1-backed per-IP rate limits protect sign-in, posts, reports, comments, and direct messages. Account-specific abuse scoring and automated spam detection remain future work.
 - A moderator queue is available only to handles explicitly listed in the Worker `MODERATOR_HANDLES` environment variable. This is basic triage tooling, not a staffed moderation operation or a substitute for safety policies.
-- Communities now support creation, joining, member counts, and member-only group posts. Text stories now expire after 24 hours. Image/video uploads, live streaming, voice chat, and music sharing are not implemented.
+- Communities now support creation, joining, member counts, and member-only group posts. Text stories expire after 24 hours. Post attachments support image/video uploads through R2. Live streaming, voice chat, and music sharing are not implemented.
 - Media storage, moderation tooling, privacy controls, abuse prevention, backup/restore, security review, and load testing remain before public launch.
 - Existing local SQLite accounts/data are not automatically migrated into D1. A deliberate export/import process is required if existing test data needs preserving.
 
@@ -58,3 +58,7 @@ The test suite covers the legacy Express prototype, Worker health and request se
 ## Moderator setup
  
 Set the Cloudflare Worker environment variable `MODERATOR_HANDLES` to a comma-separated allow-list of existing Fuzzd handles (for example, `owner_handle,backup_mod`). Only those accounts can open the moderation queue or change report statuses. Do not expose this variable in browser code or commit real moderator handles to the repository. After changing it, redeploy the Worker.
+
+
+### Media storage setup
+Create the R2 bucket before deploying: `npx wrangler r2 bucket create fuzzd-media`. The Worker uses the `MEDIA` R2 binding. Uploads accept JPG, PNG, WebP, GIF, MP4, and WebM; images are limited to 10 MB and videos to 25 MB. Fuzzd caps its own stored media at 5 GiB and uploads at 800,000 per month to leave headroom under R2 standard free-tier allowances. Other apps on the same Cloudflare account share those allowances, and usage above the free tier can be billed.
