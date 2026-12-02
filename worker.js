@@ -205,7 +205,8 @@ async function api(request, env) {
     const post=await db.prepare("SELECT id,body,created_at AS createdAt FROM group_posts WHERE id=?").bind(result.meta.last_row_id).first();
     return json({post:{...post,handle:user.handle,displayName:user.display_name}},201);
   }
-\n  if(method==="GET" && path==="/api/mod/me") {
+
+  if(method==="GET" && path==="/api/mod/me") {
     const user=await requireUser(request,db); if(!user) return error("Sign in to continue.",401);
     const allowed=(env.MODERATOR_HANDLES||"").split(",").map(x=>x.trim().toLowerCase()).filter(Boolean);
     return json({isModerator:allowed.includes(user.handle.toLowerCase())});
