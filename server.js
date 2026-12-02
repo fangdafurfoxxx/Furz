@@ -68,6 +68,31 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS reports_queue_idx ON reports(status, created_at);
 `);
 
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS profiles (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    bio TEXT NOT NULL DEFAULT '', species TEXT NOT NULL DEFAULT '', pronouns TEXT NOT NULL DEFAULT '',
+    location TEXT NOT NULL DEFAULT '', website TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE TABLE IF NOT EXISTS friend_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    requester_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    recipient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','accepted','declined')),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CHECK(requester_id <> recipient_id), UNIQUE(requester_id, recipient_id)
+  );
+  CREATE INDEX IF NOT EXISTS friend_requests_inbox_idx ON friend_requests(recipient_id,status,id DESC);
+  CREATE TABLE IF NOT EXISTS direct_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    recipient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    body TEXT NOT NULL CHECK(length(body) BETWEEN 1 AND 2000),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS direct_messages_pair_idx ON direct_messages(sender_id,recipient_id,id);
+`);
 app.disable("x-powered-by");
 app.use(helmet());
 app.use(express.json({ limit: "32kb", type: "application/json" }));
@@ -241,6 +266,106 @@ app.post("/api/reports", requireAuth, writeLimiter, (req, res) => {
   const result = db.prepare("INSERT INTO reports(reporter_id,reported_user_id,reason,details) VALUES(?,?,?,?)")
     .run(req.user.id, target.id, reason, details);
   res.status(201).json({ reportId: result.lastInsertRowid, status: "pending", message: "Your report was sent to the moderation queue." });
+});
+
+
+function areFriends(firstId, secondId) {
+  return Boolean(db.prepare(`SELECT 1 FROM friend_requests WHERE status='accepted'
+    AND ((requester_id=? AND recipient_id=?) OR (requester_id=? AND recipient_id=?))`)
+    .get(firstId, secondId, secondId, firstId));
+}
+function profileFor(userId) {
+  return db.prepare("SELECT bio,species,pronouns,location,website,updated_at AS updatedAt FROM profiles WHERE user_id=?")
+    .get(userId) || { bio: "", species: "", pronouns: "", location: "", website: "", updatedAt: null };
+}
+app.get("/api/users/:handle", optionalAuth, (req, res) => {
+  const handle = clean(req.params.handle).toLowerCase();
+  const target = db.prepare("SELECT id,handle,display_name,created_at FROM users WHERE handle=?").get(handle);
+  if (!target) return res.status(404).json({ error: "Account not found." });
+  const friendship = req.user && target.id !== req.user.id
+    ? db.prepare("SELECT id,requester_id,recipient_id,status FROM friend_requests WHERE (requester_id=? AND recipient_id=?) OR (requester_id=? AND recipient_id=?) ORDER BY id DESC LIMIT 1")
+      .get(req.user.id,target.id,target.id,req.user.id) : null;
+  res.json({ user: { id: target.id, handle: target.handle, displayName: target.display_name, createdAt: target.created_at,
+    profile: profileFor(target.id), friendship: friendship ? { id: friendship.id, status: friendship.status,
+      direction: friendship.requester_id === req.user.id ? "outgoing" : "incoming" } : null,
+    isMe: Boolean(req.user && target.id === req.user.id) } });
+});
+app.put("/api/profile", requireAuth, writeLimiter, (req, res) => {
+  const fields = {
+    bio: clean(req.body?.bio), species: clean(req.body?.species), pronouns: clean(req.body?.pronouns),
+    location: clean(req.body?.location), website: clean(req.body?.website)
+  };
+  const limits = { bio: 500, species: 60, pronouns: 40, location: 80, website: 200 };
+  for (const [key, value] of Object.entries(fields)) {
+    if (value.length > limits[key]) return res.status(400).json({ error: `${key} must be ${limits[key]} characters or fewer.` });
+  }
+  if (fields.website && !/^https:\/\//i.test(fields.website)) return res.status(400).json({ error: "Website must start with https://." });
+  db.prepare(`INSERT INTO profiles(user_id,bio,species,pronouns,location,website,updated_at)
+    VALUES(@userId,@bio,@species,@pronouns,@location,@website,CURRENT_TIMESTAMP)
+    ON CONFLICT(user_id) DO UPDATE SET bio=excluded.bio,species=excluded.species,pronouns=excluded.pronouns,
+    location=excluded.location,website=excluded.website,updated_at=CURRENT_TIMESTAMP`).run({ userId: req.user.id, ...fields });
+  res.json({ profile: profileFor(req.user.id) });
+});
+app.get("/api/friends", requireAuth, (req, res) => {
+  const friends = db.prepare(`SELECT u.id,u.handle,u.display_name AS displayName
+    FROM friend_requests f JOIN users u ON u.id=CASE WHEN f.requester_id=? THEN f.recipient_id ELSE f.requester_id END
+    WHERE f.status='accepted' AND (f.requester_id=? OR f.recipient_id=?) ORDER BY u.handle`)
+    .all(req.user.id,req.user.id,req.user.id);
+  const incoming = db.prepare(`SELECT f.id,u.handle,u.display_name AS displayName,f.created_at AS createdAt
+    FROM friend_requests f JOIN users u ON u.id=f.requester_id
+    WHERE f.recipient_id=? AND f.status='pending' ORDER BY f.id DESC`).all(req.user.id);
+  const outgoing = db.prepare(`SELECT f.id,u.handle,u.display_name AS displayName,f.created_at AS createdAt
+    FROM friend_requests f JOIN users u ON u.id=f.recipient_id
+    WHERE f.requester_id=? AND f.status='pending' ORDER BY f.id DESC`).all(req.user.id);
+  res.json({ friends, incoming, outgoing });
+});
+app.post("/api/friends/:handle", requireAuth, writeLimiter, (req, res) => {
+  const target = db.prepare("SELECT id FROM users WHERE handle=?").get(clean(req.params.handle).toLowerCase());
+  if (!target) return res.status(404).json({ error: "Account not found." });
+  if (target.id === req.user.id) return res.status(400).json({ error: "You cannot add yourself." });
+  const current = db.prepare("SELECT * FROM friend_requests WHERE (requester_id=? AND recipient_id=?) OR (requester_id=? AND recipient_id=?) ORDER BY id DESC LIMIT 1")
+    .get(req.user.id,target.id,target.id,req.user.id);
+  if (current?.status === "accepted") return res.status(409).json({ error: "You are already friends." });
+  if (current?.status === "pending" && current.recipient_id === req.user.id) return res.status(409).json({ error: "This person has already sent you a request." });
+  if (current?.status === "pending") return res.status(409).json({ error: "Friend request already sent." });
+  const result = db.prepare("INSERT INTO friend_requests(requester_id,recipient_id,status) VALUES(?,?,'pending')").run(req.user.id,target.id);
+  res.status(201).json({ requestId: result.lastInsertRowid, status: "pending" });
+});
+app.post("/api/friends/requests/:requestId", requireAuth, writeLimiter, (req, res) => {
+  const requestId = Number(req.params.requestId), action = clean(req.body?.action);
+  if (!Number.isSafeInteger(requestId) || requestId < 1 || !["accept","decline"].includes(action))
+    return res.status(400).json({ error: "Choose accept or decline for a valid request." });
+  const request = db.prepare("SELECT * FROM friend_requests WHERE id=? AND recipient_id=? AND status='pending'").get(requestId,req.user.id);
+  if (!request) return res.status(404).json({ error: "Pending request not found." });
+  db.prepare("UPDATE friend_requests SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").run(action === "accept" ? "accepted" : "declined",requestId);
+  res.json({ status: action === "accept" ? "accepted" : "declined" });
+});
+app.delete("/api/friends/:handle", requireAuth, writeLimiter, (req, res) => {
+  const target = db.prepare("SELECT id FROM users WHERE handle=?").get(clean(req.params.handle).toLowerCase());
+  if (!target) return res.status(404).json({ error: "Account not found." });
+  db.prepare("DELETE FROM friend_requests WHERE status='accepted' AND ((requester_id=? AND recipient_id=?) OR (requester_id=? AND recipient_id=?))")
+    .run(req.user.id,target.id,target.id,req.user.id);
+  res.status(204).end();
+});
+app.get("/api/messages/:handle", requireAuth, (req, res) => {
+  const target = db.prepare("SELECT id,handle,display_name AS displayName FROM users WHERE handle=?").get(clean(req.params.handle).toLowerCase());
+  if (!target) return res.status(404).json({ error: "Account not found." });
+  if (!areFriends(req.user.id,target.id)) return res.status(403).json({ error: "You can message friends only. Send or accept a friend request first." });
+  const messages = db.prepare(`SELECT m.id,m.body,m.created_at AS createdAt,m.sender_id AS senderId,
+    u.handle AS senderHandle FROM direct_messages m JOIN users u ON u.id=m.sender_id
+    WHERE (m.sender_id=? AND m.recipient_id=?) OR (m.sender_id=? AND m.recipient_id=?)
+    ORDER BY m.id DESC LIMIT 100`).all(req.user.id,target.id,target.id,req.user.id).reverse();
+  res.json({ conversation: target, messages });
+});
+app.post("/api/messages/:handle", requireAuth, writeLimiter, (req, res) => {
+  const target = db.prepare("SELECT id,handle FROM users WHERE handle=?").get(clean(req.params.handle).toLowerCase());
+  if (!target) return res.status(404).json({ error: "Account not found." });
+  if (!areFriends(req.user.id,target.id)) return res.status(403).json({ error: "You can message friends only." });
+  const body = clean(req.body?.body);
+  if (!body || body.length > 2000) return res.status(400).json({ error: "Messages must be 1–2,000 characters." });
+  const result = db.prepare("INSERT INTO direct_messages(sender_id,recipient_id,body) VALUES(?,?,?)").run(req.user.id,target.id,body);
+  const message = db.prepare("SELECT id,body,created_at AS createdAt,sender_id AS senderId FROM direct_messages WHERE id=?").get(result.lastInsertRowid);
+  res.status(201).json({ message });
 });
 
 // Serve only the intended browser assets; never expose the project root or SQLite files.
