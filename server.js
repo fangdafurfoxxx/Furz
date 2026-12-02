@@ -1,0 +1,181 @@
+import express from "express";
+import helmet from "helmet";
+import rateLimit from "express-rate-limit";
+import Database from "better-sqlite3";
+import { randomBytes, scrypt as scryptCallback, timingSafeEqual, createHash } from "node:crypto";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+import { mkdirSync } from "node:fs";
+
+const scrypt = promisify(scryptCallback);
+const app = express();
+const port = Number(process.env.PORT || 3000);
+const isProduction = process.env.NODE_ENV === "production";
+const appOrigin = process.env.APP_ORIGIN || `http://localhost:${port}`;
+const databasePath = process.env.DATABASE_PATH || "./fuzzd.sqlite";
+if (databasePath !== ":memory:") mkdirSync(path.dirname(path.resolve(databasePath)), { recursive: true });
+const db = new Database(databasePath);
+db.pragma("journal_mode = WAL");
+db.pragma("foreign_keys = ON");
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    handle TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    display_name TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS sessions_expiry_idx ON sessions(expires_at);
+  CREATE TABLE IF NOT EXISTS posts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    body TEXT NOT NULL CHECK(length(body) BETWEEN 1 AND 2000),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE TABLE IF NOT EXISTS reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    reporter_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    reported_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    post_id INTEGER REFERENCES posts(id) ON DELETE SET NULL,
+    reason TEXT NOT NULL,
+    details TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','reviewing','resolved','dismissed')),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS reports_queue_idx ON reports(status, created_at);
+`);
+
+app.disable("x-powered-by");
+app.use(helmet({ contentSecurityPolicy: false }));
+app.use(express.json({ limit: "32kb" }));
+app.use((req, res, next) => {
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) {
+    const origin = req.get("origin");
+    if (origin && origin !== appOrigin) return res.status(403).json({ error: "Request origin not allowed." });
+  }
+  next();
+});
+const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 12, standardHeaders: "draft-7", legacyHeaders: false, message: { error: "Too many attempts. Try again in 15 minutes." } });
+const writeLimiter = rateLimit({ windowMs: 60 * 1000, limit: 20, standardHeaders: "draft-7", legacyHeaders: false });
+const sessionCookie = { httpOnly: true, secure: isProduction, sameSite: "strict", path: "/", maxAge: 7 * 24 * 60 * 60 * 1000 };
+
+const hashToken = token => createHash("sha256").update(token).digest("hex");
+const clean = value => typeof value === "string" ? value.trim() : "";
+const publicUser = row => ({ id: row.id, handle: row.handle, displayName: row.display_name, createdAt: row.created_at });
+async function passwordHash(password) {
+  const salt = randomBytes(16);
+  const derived = await scrypt(password, salt, 64);
+  return `${salt.toString("hex")}:${Buffer.from(derived).toString("hex")}`;
+}
+async function passwordMatches(password, stored) {
+  const [saltHex, hashHex] = stored.split(":");
+  if (!saltHex || !hashHex) return false;
+  const expected = Buffer.from(hashHex, "hex");
+  const actual = Buffer.from(await scrypt(password, Buffer.from(saltHex, "hex"), expected.length));
+  return expected.length === actual.length && timingSafeEqual(expected, actual);
+}
+function issueSession(userId, res) {
+  const token = randomBytes(32).toString("base64url");
+  db.prepare("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)")
+    .run(hashToken(token), userId, Date.now() + sessionCookie.maxAge);
+  res.cookie("fuzzd_session", token, sessionCookie);
+}
+function requireAuth(req, res, next) {
+  const token = req.cookies?.fuzzd_session;
+  if (!token) return res.status(401).json({ error: "Sign in to continue." });
+  const session = db.prepare(`SELECT users.* FROM sessions JOIN users ON users.id=sessions.user_id
+    WHERE sessions.token_hash=? AND sessions.expires_at>?`).get(hashToken(token), Date.now());
+  if (!session) return res.status(401).json({ error: "Your session expired. Please sign in again." });
+  req.user = session;
+  next();
+}
+// Parse cookies without an additional dependency.
+app.use((req, _res, next) => {
+  req.cookies = Object.fromEntries((req.headers.cookie || "").split(";").filter(Boolean).map(part => {
+    const index = part.indexOf("=");
+    return [part.slice(0, index).trim(), decodeURIComponent(part.slice(index + 1).trim())];
+  }));
+  next();
+});
+
+app.get("/api/health", (_req, res) => res.json({ status: "ok", service: "fuzzd-api" }));
+app.post("/api/auth/register", authLimiter, async (req, res, next) => {
+  try {
+    const handle = clean(req.body?.handle).toLowerCase();
+    const email = clean(req.body?.email).toLowerCase();
+    const displayName = clean(req.body?.displayName || handle);
+    const password = typeof req.body?.password === "string" ? req.body.password : "";
+    if (!/^[a-z0-9_]{3,24}$/.test(handle)) return res.status(400).json({ error: "Handle must be 3–24 characters: letters, numbers, or underscores." });
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return res.status(400).json({ error: "Enter a valid email address." });
+    if (password.length < 12 || password.length > 128) return res.status(400).json({ error: "Password must be 12–128 characters." });
+    if (displayName.length < 1 || displayName.length > 40) return res.status(400).json({ error: "Display name must be 1–40 characters." });
+    const result = db.prepare("INSERT INTO users(handle,email,display_name,password_hash) VALUES(?,?,?,?)")
+      .run(handle, email, displayName, await passwordHash(password));
+    issueSession(result.lastInsertRowid, res);
+    const user = db.prepare("SELECT * FROM users WHERE id=?").get(result.lastInsertRowid);
+    res.status(201).json({ user: publicUser(user) });
+  } catch (error) {
+    if (String(error.code).startsWith("SQLITE_CONSTRAINT")) return res.status(409).json({ error: "That handle or email is already registered." });
+    next(error);
+  }
+});
+app.post("/api/auth/login", authLimiter, async (req, res, next) => {
+  try {
+    const login = clean(req.body?.login).toLowerCase();
+    const password = typeof req.body?.password === "string" ? req.body.password : "";
+    const user = db.prepare("SELECT * FROM users WHERE handle=? OR email=?").get(login, login);
+    if (!user || !(await passwordMatches(password, user.password_hash))) return res.status(401).json({ error: "Incorrect handle/email or password." });
+    issueSession(user.id, res);
+    res.json({ user: publicUser(user) });
+  } catch (error) { next(error); }
+});
+app.post("/api/auth/logout", (req, res) => {
+  const token = req.cookies?.fuzzd_session;
+  if (token) db.prepare("DELETE FROM sessions WHERE token_hash=?").run(hashToken(token));
+  res.clearCookie("fuzzd_session", { ...sessionCookie, maxAge: undefined });
+  res.status(204).end();
+});
+app.get("/api/auth/me", requireAuth, (req, res) => res.json({ user: publicUser(req.user) }));
+
+app.get("/api/posts", (_req, res) => {
+  const rows = db.prepare(`SELECT posts.id, posts.body, posts.created_at AS createdAt,
+    users.handle, users.display_name AS displayName
+    FROM posts JOIN users ON users.id=posts.user_id ORDER BY posts.id DESC LIMIT 50`).all();
+  res.json({ posts: rows });
+});
+app.post("/api/posts", requireAuth, writeLimiter, (req, res) => {
+  const body = clean(req.body?.body);
+  if (!body || body.length > 2000) return res.status(400).json({ error: "Posts must be 1–2,000 characters." });
+  const result = db.prepare("INSERT INTO posts(user_id,body) VALUES(?,?)").run(req.user.id, body);
+  const post = db.prepare("SELECT id,body,created_at AS createdAt FROM posts WHERE id=?").get(result.lastInsertRowid);
+  res.status(201).json({ post: { ...post, handle: req.user.handle, displayName: req.user.display_name } });
+});
+
+app.post("/api/reports", requireAuth, writeLimiter, (req, res) => {
+  const reportedHandle = clean(req.body?.reportedHandle).toLowerCase();
+  const reason = clean(req.body?.reason);
+  const details = clean(req.body?.details);
+  const allowed = new Set(["harassment", "hate", "spam", "impersonation", "inappropriate content", "other"]);
+  if (!reportedHandle || !allowed.has(reason.toLowerCase()) || details.length > 1000) return res.status(400).json({ error: "Choose a report reason and provide valid details (up to 1,000 characters)." });
+  const target = db.prepare("SELECT id FROM users WHERE handle=?").get(reportedHandle);
+  if (!target) return res.status(404).json({ error: "That account could not be found." });
+  if (target.id === req.user.id) return res.status(400).json({ error: "You cannot report your own account." });
+  const result = db.prepare("INSERT INTO reports(reporter_id,reported_user_id,reason,details) VALUES(?,?,?,?)")
+    .run(req.user.id, target.id, reason.toLowerCase(), details);
+  res.status(201).json({ reportId: result.lastInsertRowid, status: "pending", message: "Your report was sent to the moderation queue." });
+});
+
+app.use((error, _req, res, _next) => {
+  console.error(error);
+  res.status(500).json({ error: "Something went wrong. Please try again." });
+});
+app.listen(port, () => console.log(`Fuzzd API listening on http://localhost:${port}`));
